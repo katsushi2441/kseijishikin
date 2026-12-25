@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""画面の試験（Playwright）。先に tests/serve_local.sh でサーバーを立てる。
+
+  tests/serve_local.sh 18306 demo &   →  /usr/bin/python3 tests/e2e.py http://127.0.0.1:18306 demo
+  tests/serve_local.sh 18307 &        →  /usr/bin/python3 tests/e2e.py http://127.0.0.1:18307
+
+demo は、見本の帳簿で画面・幅・足す・直す・取り込み・消すを確かめ、outputs/shots/ に画面の写しを置く。
+普通のほうは、合言葉・2つ置いたときの分かれ方・AI の窓口を確かめる。
+"""
+import json, pathlib, sys, urllib.request, urllib.error
+from playwright.sync_api import sync_playwright
+
+BASE = sys.argv[1].rstrip("/"); DEMO = len(sys.argv) > 2 and sys.argv[2] == "demo"
+SHOTS = pathlib.Path(__file__).resolve().parent.parent / "outputs" / "shots"; SHOTS.mkdir(parents=True, exist_ok=True)
+n = 0; bad = []
+
+
+def t(what, got, want=True):
+    global n; n += 1
+    if got != want: bad.append(what); print("  NG ", what, repr(got), "（答え", repr(want), "）")
+
+
+def has(what, text, word, inside=True): t(what, word in text, inside)
+
+
+def wide(pg, what): t("横にはみ出さない " + what, pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 1"))
+
+
+def clean(pg, what):
+    body = pg.inner_text("body")
+    for w in ("Warning:", "Fatal error", "Notice:", "Deprecated:", "Uncaught"): has(what + " にエラーの字が無い", body, w, False)
+    return body
+
+
+def demo(p):
+    b = p.chromium.launch(); U = BASE + "/kseijishikin.php"
+    for name, size in (("", {"width": 1280, "height": 900}), ("mobile_", {"width": 390, "height": 844})):
+        cx = b.new_context(viewport=size, user_agent="Mozilla/5.0 e2e"); pg = cx.new_page()
+        pg.goto(BASE + "/"); has("トップの題", pg.title(), "政治資金"); wide(pg, name + "lp"); pg.screenshot(path=str(SHOTS / f"{name}lp.png"), full_page=True)
+        t("noindex を出さない（デモ）", pg.locator('meta[name=robots]').get_attribute("content").startswith("index"))
+        pg.goto(U); body = clean(pg, "一覧"); has("見本の帳簿", body, "見本太郎後援会"); has("デモの断り", body, "これはデモです"); wide(pg, name + "home"); pg.screenshot(path=str(SHOTS / f"{name}home.png"), full_page=True)
+        t("デモの画面も noindex を出さない", pg.locator('meta[name=robots]').count(), 0)
+        for page, word in (("book", "翌年への繰越し"), ("check", "点検の結果"), ("ins", "収入"), ("exs", "支出"), ("parties", "励ます会"), ("import", "取り込み")):
+            pg.goto(f"{U}?p={page}&b=1"); body = clean(pg, page); has(page + " の中身", body, word); wide(pg, name + page); pg.screenshot(path=str(SHOTS / f"{name}{page}.png"), full_page=True)
+        pg.goto(f"{U}?p=rules"); clean(pg, "rules"); wide(pg, name + "rules"); pg.screenshot(path=str(SHOTS / f"{name}rules.png"), full_page=True)
+        pg.goto(f"{U}?p=in_edit&b=1&id=7"); clean(pg, "in_edit"); wide(pg, name + "in_edit"); pg.screenshot(path=str(SHOTS / f"{name}in_edit.png"), full_page=True)
+        cx.close()
+    cx = b.new_context(viewport={"width": 1280, "height": 900}, user_agent="Mozilla/5.0 e2e"); pg = cx.new_page()
+    # 点検の結果：見本に出るもの
+    pg.goto(f"{U}?p=check&b=1"); body = pg.inner_text("body")
+    for w in ("年間5万円を超える寄附で", "前年からの繰越額が", "同一の者から年間150万円", "会社・労働組合などの団体からの寄附", "領収書等の写しが確かめられていない", "団体どうしの寄附・交付金", "この台帳で確かめられないこと", "監査"): has("点検に出る「" + w + "」", body, w)
+    k01 = pg.locator('.find[data-code=K01] li').count(); t("K01 は1件", k01, 1)
+    # 行を開いて直すと、結果から消える
+    pg.locator('.find[data-code=K01] li a').first.click(); pg.fill("#f_job", "会社員"); pg.click("button[name=save]"); pg.wait_for_url("**p=check**")
+    pg.locator('.find[data-code=K01] li a').first.click(); pg.fill("#f_job", "会社員"); pg.click("button[name=save]"); pg.wait_for_url("**p=check**")
+    t("職業を入れると K01 が消える", pg.locator('.find[data-code=K01]').count(), 0)
+    # 読めない値は保存しない
+    pg.goto(f"{U}?p=ex_edit&b=1"); pg.fill("#f_date", "2026-02-30"); pg.select_option("#f_kind", "bihin"); pg.fill("#f_amount", "1000"); pg.click("button[name=save]"); has("無い日付を断る", pg.inner_text("body"), "暦に無い")
+    pg.fill("#f_date", "2026-02-03"); pg.fill("#f_amount", "千円"); pg.click("button[name=save]"); has("読めない金額を断る", pg.inner_text("body"), "整数で")
+    pg.fill("#f_amount", "1,000"); pg.click("button[name=save]"); pg.wait_for_url("**p=exs**"); has("保存できた", pg.inner_text("body"), "保存しました")
+    pg.goto(f"{U}?p=in_edit&b=1"); pg.fill("#f_date", "2026-02-03"); pg.select_option("#f_kind", "party"); pg.fill("#f_amount", "1000"); pg.click("button[name=save]"); has("パーティーを選ばない対価を断る", pg.inner_text("body"), "どのパーティーか")
+    # 帳簿を足す → 取り込む → 点検 → 消す
+    pg.goto(f"{U}?p=book_edit"); pg.fill("#f_org_name", "試験の会"); pg.select_option("#f_org_kind", "other"); pg.fill("#f_year", "2026"); pg.fill("#f_carry_in", "100,000"); pg.click("button[name=save]"); pg.wait_for_url("**p=book**")
+    bid = pg.url.split("b=")[1]; has("新しい帳簿", pg.inner_text("body"), "試験の会")
+    pg.goto(f"{U}?p=book_edit"); pg.fill("#f_org_name", "試験の会"); pg.select_option("#f_org_kind", "other"); pg.fill("#f_year", "2026"); pg.fill("#f_carry_in", "0"); pg.click("button[name=save]"); has("同じ団体・同じ年は作れない", pg.inner_text("body"), "もうあります")
+    pg.goto(f"{U}?p=import&b={bid}"); pg.select_option("#t", "exs"); pg.fill("#csv", "年月日,項目,金額,支出を受けた者,住所,目的,領収書等,メモ\n2026-05-01,組織活動費,50000,見本会館,,,,\n2026-05-01,組織活動費,49999,見本会館,,,,\n2026-13-01,人件費,1,,,,,\n"); pg.click("form[enctype] button"); body = pg.inner_text("body"); has("取り込みのエラーの行", body, "4行目"); has("何も入れていない", body, "何も入れていません")
+    pg.fill("#csv", "年月日,項目,金額,支出を受けた者,住所,目的,領収書等,メモ\n2026-05-01,組織活動費,50000,見本会館,,,,\n2026-05-01,組織活動費,49999,見本会館,,,,\n"); pg.click("form[enctype] button"); pg.wait_for_url("**p=exs**"); has("2行を取り込んだ", pg.inner_text("body"), "2行を取り込みました")
+    pg.goto(f"{U}?p=check&b={bid}"); t("5万円の行だけ E01", pg.locator('.find[data-code=E01] li').count(), 1); t("5万円の行だけ E02", pg.locator('.find[data-code=E02] li').count(), 1)
+    with pg.expect_download() as d: pg.goto(f"{U}?p=csv&b={bid}&t=findings") if False else pg.evaluate(f"location.href='{U}?p=csv&b={bid}&t=findings'")
+    csv = pathlib.Path(d.value.path()).read_text(encoding="utf-8-sig"); has("点検の CSV", csv, "E01"); has("CSV に出どころ", csv, "第12条")
+    with pg.expect_download() as d: pg.evaluate(f"location.href='{U}?p=csv&b={bid}&t=exs'")
+    csv = pathlib.Path(d.value.path()).read_text(encoding="utf-8-sig"); has("支出の CSV は取り込みと同じ見出し", csv.splitlines()[0], "年月日,項目,金額,支出を受けた者"); has("支出の CSV は項目を言葉で", csv, "組織活動費")
+    pg.goto(f"{U}?p=book_edit&id={bid}"); pg.once("dialog", lambda x: x.accept()); pg.click("button[name=del]"); pg.wait_for_url(U); has("帳簿を消した", pg.inner_text("body"), "消しました"); has("一覧から消えた", pg.inner_text("table"), "試験の会", False)
+    pg.goto(f"{U}?p=ex_edit&b={bid}"); has("消した帳簿は開けない", pg.inner_text("body"), "帳簿が見つかりません")
+    pg.goto(f"{U}?p=in_edit&b=2&id=1"); has("ほかの帳簿の行は開けない", pg.inner_text("body"), "行が見つかりません")
+    # 送信の印（CSRF）が無い POST は断る
+    r = pg.request.post(f"{U}?p=book_edit", form={"org_name": "x", "org_kind": "other", "year": "2026", "carry_in": "0"}); t("印の無い POST は 400", r.status, 400)
+    # ほかの訪問者には見えない
+    cx2 = b.new_context(user_agent="Mozilla/5.0 e2e-2"); p2 = cx2.new_page(); p2.goto(f"{U}?p=check&b=1"); t("別の訪問者は見本のまま（K01 がある）", p2.locator('.find[data-code=K01]').count(), 1)
+    r = p2.request.post(f"{U}?api=mcp", data="{}"); t("デモでは AI の窓口は閉じている", r.status, 404)
+    b.close()
+
+
+def post(url, body, tok=None):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json", **({"X-Kseijishikin-Token": tok} if tok else {})})
+    try:
+        with urllib.request.urlopen(req) as r: return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b"{}")
+
+
+def normal(p):
+    b = p.chromium.launch(); cx = b.new_context(viewport={"width": 1280, "height": 900}); pg = cx.new_page(); A = BASE + "/a/kseijishikin.php"; B = BASE + "/b/kseijishikin.php"
+    pg.goto(A); has("入る前はログイン", pg.inner_text("body"), "合言葉"); t("noindex", pg.locator('meta[name=robots]').get_attribute("content"), "noindex")
+    pg.goto(A + "?p=check&b=1"); has("入る前は中が見えない", pg.inner_text("body"), "点検の結果", False)
+    pg.fill("#pass", "localtest-b"); pg.click("form button"); has("ほかの置き場の合言葉では入れない", pg.inner_text("body"), "合言葉が違います")
+    pg.fill("#pass", "localtest-a"); pg.click("form button"); pg.wait_for_selector("nav.tabs"); has("入れた", pg.inner_text("body"), "帳簿の一覧")
+    pg.goto(B); has("a で入っても b には入っていない", pg.inner_text("body"), "ログイン")
+    pg.goto(A + "?p=book_edit"); pg.fill("#f_org_name", "試験の会"); pg.select_option("#f_org_kind", "kokkai"); pg.fill("#f_year", "2026"); pg.fill("#f_carry_in", "0"); pg.click("button[name=save]"); pg.wait_for_url("**p=book**")
+    pg.goto(A + "?p=in_edit&b=1"); pg.fill("#f_date", "2026-03-01"); pg.select_option("#f_kind", "kifu_kojin"); pg.fill("#f_amount", "60000"); pg.fill("#f_name", "見本 花子"); pg.fill("#f_address", "見本市ひみつ町1"); pg.click("button[name=save]"); pg.wait_for_url("**p=ins**")
+    r = pg.request.get(BASE + "/a/kseijishikin_config.php"); t("設定は php として動くだけ（中身は出ない）", "localtest" in r.text(), False)
+    t("窓口：合言葉なしは 401", post(A + "?api=mcp", {"cmd": "books"})[0], 401); t("窓口：b の合言葉は 401", post(A + "?api=mcp", {"cmd": "books"}, "testtoken-b")[0], 401)
+    s, j = post(A + "?api=mcp", {"cmd": "books"}, "testtoken-a"); t("窓口：帳簿の一覧", (s, j["result"]["books"][0]["org_name"]), (200, "試験の会"))
+    s, j = post(A + "?api=mcp", {"cmd": "findings", "args": {"book_id": 1}}, "testtoken-a"); txt = json.dumps(j, ensure_ascii=False); has("窓口：点検", txt, "K01"); has("窓口：名前は出る", txt, "見本 花子"); has("窓口：住所は出ない", txt, "ひみつ町", False)
+    s, j = post(A + "?api=mcp", {"cmd": "summary", "args": {"book_id": 1}}, "testtoken-a"); t("窓口：集計", j["result"]["income_year"], 60000)
+    t("窓口：知らない cmd は 400", post(A + "?api=mcp", {"cmd": "drop"}, "testtoken-a")[0], 400)
+    req = urllib.request.Request(A + "?api=mcp", headers={"X-Kseijishikin-Token": "testtoken-a"})
+    try: urllib.request.urlopen(req); code = 200
+    except urllib.error.HTTPError as e: code = e.code
+    t("窓口：GET は 405", code, 405)
+    pg.goto(A + "?p=logout"); pg.goto(A + "?p=ins&b=1"); has("出たあとは見えない", pg.inner_text("body"), "見本 花子", False)
+    for i in range(10): pg.goto(A + "?p=login"); pg.fill("#pass", "x"); pg.click("form button")
+    pg.goto(A + "?p=login"); pg.fill("#pass", "localtest-a"); pg.click("form button"); has("まちがいが続くと止める", pg.inner_text("body"), "しばらく止めています")
+    b.close()
+
+
+with sync_playwright() as p: (demo if DEMO else normal)(p)
+print(("\n%d 件 NG / " % len(bad) if bad else "\nすべて通過 ") + "%d 件" % n)
+sys.exit(1 if bad else 0)

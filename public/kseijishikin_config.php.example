@@ -1,0 +1,11 @@
+<?php
+/** Kurage 政治資金台帳 の設定。このファイルを kseijishikin_config.php という名前で、kseijishikin.php と同じ場所に置く。 */
+define('SK_OFFICE_NAME', '見本事務所');                 // 画面の上に出す事務所の名前
+define('SK_PASS', '');                                  // 合言葉。長いものを決めて書く（空のままでは入れない）
+
+// AI（MCP）の窓口。空なら窓口は閉じている（docs/02_ai_mcp.md）
+define('SK_API_TOKEN', '');
+// 画面の色（初めは #2f5f8a）
+// define('SK_BRAND_COLOR', '#2f5f8a');
+// データの置き場（初めは kseijishikin.php と同じ場所の kseijishikin_data/。公開フォルダの外に置けるなら、そのほうが安全）
+// define('SK_DATA_DIR', __DIR__ . '/kseijishikin_data');

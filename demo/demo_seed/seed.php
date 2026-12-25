@@ -1,0 +1,51 @@
+<?php
+// デモの見本。団体・人・会社は、すべて架空です。点検のいろいろな結果が出るように、わざと不備を入れてあります。
+function sk_demo_seed_run(PDO $db): void
+{
+    $now = date('Y-m-d H:i:s');
+    $ins = function (string $t, array $v) use ($db, $now): int { $v += array('created_at' => $now, 'updated_at' => $now); $db->prepare('INSERT INTO ' . $t . ' (' . implode(', ', array_keys($v)) . ') VALUES (' . implode(', ', array_fill(0, count($v), '?')) . ')')->execute(array_values($v)); return (int)$db->lastInsertId(); };
+    $db->beginTransaction();
+    // 1. 国会議員関係政治団体
+    $a = $ins('books', array('org_name' => '見本太郎後援会', 'org_kind' => 'kokkai', 'year' => '2026', 'carry_in' => 1250000, 'prev_carry_out' => '1205000', 'cash_end' => '30000', 'bank_end' => '2400000', 'note' => '見本のデータです'));
+    $p = $ins('parties', array('book_id' => $a, 'name' => '見本太郎君を励ます会', 'held_on' => '2026-10-15', 'place' => '見本市 見本ホテル'));
+    $I = fn(string $d, string $k, int $amt, string $name = '', string $adr = '', string $job = '', array $x = array()) => $ins('incomes', array('book_id' => $a, 'date' => $d, 'kind' => $k, 'amount' => $amt, 'name' => $name, 'address' => $adr, 'job' => $job) + $x);
+    for ($m = 1; $m <= 6; $m++) $I(sprintf('2026-%02d-10', $m), 'kaihi', 3000 * (10 + $m), '', '', '', array('summary' => '会費（' . (10 + $m) . '人）', 'method' => 'furikomi'));
+    $I('2026-03-05', 'kifu_kojin', 30000, '見本 花子', '見本県見本市見本町1-2-3', '', array('method' => 'furikomi'));
+    $I('2026-09-18', 'kifu_kojin', 30000, '見本 花子', '見本県見本市見本町1-2-3', '', array('method' => 'furikomi'));
+    $I('2026-02-20', 'kifu_kojin', 1000000, '見本 次郎', '見本県見本市中央4-5', '会社役員', array('method' => 'furikomi'));
+    $I('2026-11-02', 'kifu_kojin', 600000, '見本 次郎', '見本県見本市中央4-5', '会社役員', array('method' => 'furikomi'));
+    $I('2026-04-12', 'kifu_kojin', 20000, '見本 五郎', '', '', array('method' => 'genkin'));
+    $I('2026-05-30', 'kifu_kojin', 10000, '', '', '', array('method' => 'genkin', 'memo' => '集会の受付で受けた'));
+    $I('2026-06-25', 'kifu_hojin', 100000, '株式会社見本商事', '見本県見本市港6-7', '見本 六郎', array('method' => 'furikomi'));
+    $I('2026-07-01', 'kifu_seiji', 500000, '見本党 見本県第1区総支部', '見本県見本市本町8-9', '見本 太郎', array('method' => 'furikomi'));
+    $I('2026-09-20', 'party', 200000, '見本建設株式会社', '', '', array('party_id' => $p, 'method' => 'furikomi'));
+    $I('2026-10-05', 'party', 100000, '見本建設株式会社', '', '', array('party_id' => $p, 'method' => 'furikomi'));
+    $I('2026-10-15', 'party', 20000, '見本 三郎', '見本県見本市東1-1', '自営業', array('party_id' => $p, 'method' => 'genkin'));
+    $I('2026-10-01', 'party', 20000, '見本 四郎', '見本県見本市西2-2', '会社員', array('party_id' => $p, 'method' => 'furikomi'));
+    $I('2026-10-01', 'party', 20000, '見本 四郎', '見本県見本市西2-2', '会社員', array('party_id' => $p, 'method' => 'furikomi'));
+    foreach (array('見本 七海', '見本 八重', '見本 九十九', '見本工業株式会社', '見本 十和') as $i => $n) $I('2026-09-2' . ($i + 1), 'party', 20000 * ($i + 1), $n, '見本県見本市南' . ($i + 1) . '-3', $i === 3 ? '見本 工' : '会社員', array('party_id' => $p, 'method' => 'furikomi'));
+    $I('2026-08-08', 'sonota', 150000, '見本保険株式会社', '', '', array('method' => 'furikomi'));
+    $I('2026-12-20', 'sonota', 312, '見本銀行', '', '', array('summary' => '預金の利子', 'method' => 'furikomi'));
+    $E = fn(string $d, string $k, int $amt, string $payee = '', string $adr = '', string $purpose = '', string $rc = '', string $memo = '') => $ins('expenses', array('book_id' => $a, 'date' => $d, 'kind' => $k, 'amount' => $amt, 'payee' => $payee, 'payee_address' => $adr, 'purpose' => $purpose, 'receipt' => $rc, 'memo' => $memo));
+    for ($m = 1; $m <= 12; $m++) $E(sprintf('2026-%02d-25', $m), 'jinken', 80000, '', '', '事務員の給与', 'ari');
+    for ($m = 1; $m <= 12; $m++) $E(sprintf('2026-%02d-27', $m), 'jimusho', 55000, '見本不動産株式会社', '見本県見本市本町3-3', '事務所の家賃', 'furikomi');
+    $E('2026-10-16', 'jigyo', 880000, '見本ホテル', '見本県見本市駅前1-1', '励ます会の会場費・飲食費', 'ari');
+    $E('2026-09-01', 'jigyo', 38500, '株式会社見本印刷', '', '励ます会の案内状の印刷', '');
+    $E('2026-04-03', 'bihin', 8800, '見本文具店', '見本県見本市本町5-5', 'コピー用紙', '');
+    $E('2026-05-14', 'chosa', 12100, '見本書店', '見本県見本市駅前2-2', '資料の書籍', 'nanshi');
+    $E('2026-06-18', 'soshiki', 66000, '見本会館', '見本県見本市北7-7', '', 'ari');
+    $E('2026-07-20', 'kifu', 100000, '見本党 見本県第1区総支部', '見本県見本市本町8-9', '寄附', 'ari');
+    $E('2026-03-15', 'kounetsu', 6600, '見本電力株式会社', '', '電気代', 'ari');
+    $E('2027-01-05', 'kounetsu', 7150, '見本電力株式会社', '', '電気代（12月分）', 'ari');
+    // 2. 政党の支部（上の団体との、寄附の食い違いを見る）
+    $b = $ins('books', array('org_name' => '見本党 見本県第1区総支部', 'org_kind' => 'party', 'year' => '2026', 'carry_in' => 800000, 'prev_carry_out' => '800000', 'cash_end' => '', 'bank_end' => '', 'note' => '見本のデータです'));
+    $I2 = fn(string $d, string $k, int $amt, string $name, string $adr, string $job, array $x = array()) => $ins('incomes', array('book_id' => $b, 'date' => $d, 'kind' => $k, 'amount' => $amt, 'name' => $name, 'address' => $adr, 'job' => $job) + $x);
+    $I2('2026-04-20', 'kofukin', 2000000, '見本党本部', '見本都見本区1-1', '見本 党首', array('method' => 'furikomi'));
+    $I2('2026-06-10', 'kifu_hojin', 300000, '株式会社見本商事', '見本県見本市港6-7', '見本 六郎', array('method' => 'furikomi'));
+    $I2('2026-07-20', 'kifu_seiji', 100000, '見本太郎後援会', '見本県見本市本町3-3', '見本 太郎', array('method' => 'furikomi'));
+    $E2 = fn(string $d, string $k, int $amt, string $payee, string $adr, string $purpose, string $rc) => $ins('expenses', array('book_id' => $b, 'date' => $d, 'kind' => $k, 'amount' => $amt, 'payee' => $payee, 'payee_address' => $adr, 'purpose' => $purpose, 'receipt' => $rc));
+    $E2('2026-07-01', 'kifu', 300000, '見本太郎後援会', '見本県見本市本町3-3', '寄附', 'ari');
+    $E2('2026-05-12', 'soshiki', 120000, '見本会館', '見本県見本市北7-7', '支部大会の会場費', 'ari');
+    $E2('2026-08-22', 'jigyo', 250000, '株式会社見本印刷', '見本県見本市工場町9-1', '支部の会報の印刷', 'ari');
+    $db->commit();
+}

@@ -1,0 +1,6 @@
+outputs/
+*.sqlite
+kseijishikin_data/
+public/kseijishikin_config.php
+__pycache__/
+.env
