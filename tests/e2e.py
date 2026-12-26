@@ -83,6 +83,11 @@ def demo(p):
     pg.goto(f"{U}?p=report&b=1"); has("様式に資産等", pg.inner_text("body"), "項目別区分：土地"); has("取得の日は和暦", pg.inner_text("body"), "令和2年4月1日")
     with pg.expect_download() as d: pg.evaluate(f"location.href='{U}?p=csv&b=1&t=report'")
     csv = pathlib.Path(d.value.path()).read_text(encoding="utf-8-sig"); has("様式の CSV", csv, "その7"); has("様式の CSV に合計", csv, "翌年への繰越額,1853162")
+    pg.goto(f"{U}?p=report&b=1"); pg.click("text=作成ソフト用の XML"); pg.wait_for_url("**p=soumu**"); body = pg.inner_text("body"); has("XML の画面", body, "収支報告書作成ソフト用の XML"); has("XML：まだ確かめていないと書いている", body, "実物の作成ソフトに取り込んで確かめることは、まだできていません"); has("XML：作成ソフトで入れること", body, "宣誓書（その20）の日付"); has("XML：中身のある様式", body, "その1・その2・その3"); wide(pg, "XML の画面"); clean(pg, "XML の画面"); pg.screenshot(path=str(SHOTS / "soumu.png"), full_page=True)
+    with pg.expect_download() as d: pg.click("text=XML を保存する")
+    raw = pathlib.Path(d.value.path()).read_bytes(); xml = raw.decode("cp932"); t("XML の名前", d.value.suggested_filename, "収支報告書_見本太郎後援会_2026.xml"); t("XML の頭", xml.startswith('<?xml version="1.0" encoding="Shift_JIS"?>\n<BOOK>'), True); has("XML：団体の名前", xml, "<DANTAI_NM>見本太郎後援会</DANTAI_NM>"); has("XML：繰越額は様式と同じ", xml, "<YOKUNEN_KKS_GK>1853162</YOKUNEN_KKS_GK>"); has("XML：小計の行", xml, "<KIFUSYA_NM>（小計）</KIFUSYA_NM>"); has("XML：和暦の日付", xml, "<DT>R8/"); has("XML：資産等", xml, "<TOCHI_UMU>1</TOCHI_UMU>")
+    import xml.etree.ElementTree as ET; root = ET.fromstring(xml.replace('encoding="Shift_JIS"', 'encoding="UTF-8"').encode("utf-8")); t("XML は読める・様式は全部ある", [c.tag for c in root], ["HEAD", "SYUUSHI_UMU_FLG"] + ["SYUUSHI07_%02d" % i for i in range(1, 21)] + ["SYUUSHI08", "SYUUSHI08_02", "SYUUSHI_KIFUKOUJYO"])
+    pg.goto(f"{U}?p=soumu&b=999"); has("XML：無い帳簿", pg.inner_text("body"), "帳簿が見つかりません")
     pdf = SHOTS / "report.pdf"; pg.emulate_media(media="print"); pg.pdf(path=str(pdf), format="A4", margin={"top": "14mm", "bottom": "14mm", "left": "12mm", "right": "12mm"}); pg.emulate_media(media="screen"); t("印刷の PDF ができる", pdf.stat().st_size > 20000, True)
     pg.goto(f"{U}?p=asset_edit&b=2&id=1"); has("ほかの帳簿の資産等は開けない", pg.inner_text("body"), "行が見つかりません")
     # 領収書：見本を AI で読む → 食い違いが出る → 行に付ける → 直す
@@ -133,6 +138,7 @@ def normal(p):
     b = p.chromium.launch(); cx = b.new_context(viewport={"width": 1280, "height": 900}); pg = cx.new_page(); A = BASE + "/a/kseijishikin.php"; B = BASE + "/b/kseijishikin.php"
     pg.goto(A); has("入る前はログイン", pg.inner_text("body"), "合言葉"); t("noindex", pg.locator('meta[name=robots]').get_attribute("content"), "noindex")
     pg.goto(A + "?p=check&b=1"); has("入る前は中が見えない", pg.inner_text("body"), "点検の結果", False)
+    r = cx.request.get(A + "?p=csv&b=1&t=soumu"); has("入る前は XML が出ない", r.text(), "<BOOK>", False)
     pg.fill("#pass", "localtest-b"); pg.click("form button"); has("ほかの置き場の合言葉では入れない", pg.inner_text("body"), "合言葉が違います")
     pg.fill("#pass", "localtest-a"); pg.click("form button"); pg.wait_for_selector("nav.tabs"); has("入れた", pg.inner_text("body"), "帳簿の一覧")
     pg.goto(B); has("a で入っても b には入っていない", pg.inner_text("body"), "ログイン")

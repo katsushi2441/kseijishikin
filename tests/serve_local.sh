@@ -6,7 +6,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 port=${1:?ポート}; base=outputs/local${2:+_$2}; rm -rf "$base"
-put() { mkdir -p "$1"; for f in kseijishikin.php kseijishikin_seido.php kseijishikin_houkoku.php kseijishikin_ryoshu.php kseijishikin_koza.php kseijishikin-mascot.png; do ln -sf "$PWD/public/$f" "$1/$f"; done; }
+put() { mkdir -p "$1"; for f in kseijishikin.php kseijishikin_seido.php kseijishikin_houkoku.php kseijishikin_ryoshu.php kseijishikin_koza.php kseijishikin_soumu.php kseijishikin-mascot.png; do ln -sf "$PWD/public/$f" "$1/$f"; done; }
 if [ "${2:-}" = demo ] && [ -d demo ]; then   # 配布の zip には demo/ が無い
   put "$base"; ln -sfn "$PWD/demo/demo_seed" "$base/demo_seed"; ln -sf "$PWD/demo/index.php" "$base/index.php"; ln -sf "$PWD/demo/kseijishikin_config.php" "$base/kseijishikin_config.php"
   [ -f outputs/kseijishikin-ogp.png ] && ln -sf "$PWD/outputs/kseijishikin-ogp.png" "$base/kseijishikin-ogp.png"

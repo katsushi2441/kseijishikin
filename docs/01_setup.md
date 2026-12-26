@@ -2,7 +2,7 @@
 
 必要なもの：PHP 8.1 以上・PDO SQLite・mbstring。
 
-1. `public/` の中の `kseijishikin.php`・`kseijishikin_seido.php`・`kseijishikin_houkoku.php`・`kseijishikin_ryoshu.php`・`kseijishikin_koza.php`・`kseijishikin-mascot.png`・`.htaccess` を、サーバーの同じフォルダに置きます。
+1. `public/` の中の `kseijishikin.php`・`kseijishikin_seido.php`・`kseijishikin_houkoku.php`・`kseijishikin_ryoshu.php`・`kseijishikin_koza.php`・`kseijishikin_soumu.php`・`kseijishikin-mascot.png`・`.htaccess` を、サーバーの同じフォルダに置きます。
 2. `kseijishikin_config.php.example` を `kseijishikin_config.php` という名前で同じ場所に置き、`SK_PASS` に長い合言葉を書きます（空のままでは入れません）。
 3. ブラウザで `kseijishikin.php` を開き、合言葉で入ります。初めて開いたときに、データの置き場（`kseijishikin_data/`）ができます。
 4. 「帳簿を足す」で、団体の名前・種類・年・前年からの繰越額を入れます。
@@ -30,6 +30,13 @@ define('SK_AI_PER_DAY', 500);                        // 1日に AI で読む枚�
 「口座明細」で、銀行の入出金明細の CSV を入れます。見出しの行（「日付」と、「出金」「入金」か「入出金」に当たる列）を、はじめの40行の中から探します。
 読める見出しの言葉は、画面の下に載っています。お使いの銀行の言葉が無いときは、CSV の見出しを書き換えるか、`kseijishikin_koza.php` の `sk_kz_heads()` に言葉を足します。
 口座が2つ以上あるときは、「口座の名前」を変えて入れます。
+
+## 作成ソフト用の XML
+
+「収支報告書」の画面の「作成ソフト用の XML」→「XML を保存する」で、`収支報告書_<団体の名前>_<年>.xml` が保存されます（Shift_JIS）。
+総務省の収支報告書作成ソフトを開き、「XMLデータ取込」でこのファイルを選びます。取り込むと、作成ソフトに入っていた中身は置き換わります。
+先に「表紙の事項」を埋めておくと、作成ソフトで入れ直す所が減ります。代表者・会計責任者・事務担当者の氏名は、姓と名の間に空白を入れます。公職の種類は、終わりに（現職）か（候補者等）を付けます。
+取り込んだあとは、画面に出ている「作成ソフトで入れること・直すこと」を作成ソフトで埋め、作成ソフトの項目チェックをしてください。
 
 ## 気をつけること
 

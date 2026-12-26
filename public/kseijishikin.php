@@ -12,7 +12,7 @@
  *   ?p=receipts&b= 領収書（AI で読んで、支出と突き合わせる）
  *   ?p=import&b=   CSV の取り込み      ?p=csv&b=&t= CSV の書き出し               ?p=rules     決まりと出どころ
  *
- * 置くもの: kseijishikin.php / kseijishikin_seido.php / kseijishikin_houkoku.php / kseijishikin_ryoshu.php / kseijishikin_koza.php / kseijishikin-mascot.png / kseijishikin_config.php
+ * 置くもの: kseijishikin.php / kseijishikin_seido.php / kseijishikin_houkoku.php / kseijishikin_ryoshu.php / kseijishikin_koza.php / kseijishikin_soumu.php / kseijishikin-mascot.png / kseijishikin_config.php
  * データ : kseijishikin_data/（SQLite。初回に .htaccess で外から読めないようにする）
  * 必要  : PHP 8.1 以上・PDO SQLite・mbstring
  *
@@ -24,6 +24,7 @@ require __DIR__ . '/kseijishikin_seido.php';
 require __DIR__ . '/kseijishikin_houkoku.php';
 require __DIR__ . '/kseijishikin_ryoshu.php';
 require __DIR__ . '/kseijishikin_koza.php';
+require __DIR__ . '/kseijishikin_soumu.php';
 define('SK_HOME', PHP_SAPI === 'cli' && !getenv('SK_WEB_TEST') ? __DIR__ : dirname((string)($_SERVER['SCRIPT_FILENAME'] ?? __FILE__)));
 if (is_file(SK_HOME . '/kseijishikin_config.php')) require SK_HOME . '/kseijishikin_config.php';
 function sk_def(string $k, $v): void { if (!defined($k)) define($k, $v); }
@@ -376,7 +377,7 @@ if (PHP_SAPI !== 'cli' || getenv('SK_WEB_TEST')) {
     if (sk_post() && !$_POST && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) { sk_404('送ったファイルが大きすぎて、受け取れませんでした。行を分けて、もう一度送ってください（何も保存されていません）', 413); exit; }
     if (sk_post() && !sk_csrf_ok()) { sk_404('画面が古くなっています。前の画面を開き直して、もう一度送ってください', 400); exit; }
     $free = array('' => 'home', 'book_edit' => 'book_edit', 'rules' => 'rules');   // 帳簿を選ばずに開ける画面
-    $need = array('book' => 'book', 'check' => 'check', 'ins' => 'ins', 'in_edit' => 'in_edit', 'exs' => 'exs', 'ex_edit' => 'ex_edit', 'parties' => 'parties', 'party_edit' => 'party_edit', 'import' => 'import', 'csv' => 'csv', 'report' => 'report', 'cover' => 'cover', 'assets' => 'assets', 'asset_edit' => 'asset_edit', 'receipts' => 'receipts', 'rc_edit' => 'rc_edit', 'rc_file' => 'rc_file', 'bank' => 'bank', 'bank_edit' => 'bank_edit');
+    $need = array('book' => 'book', 'check' => 'check', 'ins' => 'ins', 'in_edit' => 'in_edit', 'exs' => 'exs', 'ex_edit' => 'ex_edit', 'parties' => 'parties', 'party_edit' => 'party_edit', 'import' => 'import', 'csv' => 'csv', 'report' => 'report', 'cover' => 'cover', 'assets' => 'assets', 'asset_edit' => 'asset_edit', 'receipts' => 'receipts', 'rc_edit' => 'rc_edit', 'rc_file' => 'rc_file', 'bank' => 'bank', 'bank_edit' => 'bank_edit', 'soumu' => 'soumu');
     if (isset($free[$p])) ('sk_page_' . $free[$p])($id);
     elseif (isset($need[$p])) { $book = sk_book($b); if (!$book) sk_404('帳簿が見つかりません'); else ('sk_page_' . $need[$p])($book, $id); }
     else sk_404();
@@ -577,8 +578,8 @@ function sk_page_report(array $bk): void
     $box = fn(bool $on, string $l) => '<span class="bx">' . ($on ? '☑' : '□') . ' ' . h($l) . '</span>';
     $span = fn(string $a, string $z) => $a !== '' || $z !== '' ? h(($a !== '' ? sk_wareki($a) : '　　') . 'から　' . ($z !== '' ? sk_wareki($z) : '　　') . 'まで') : '（通年のときは書きません）';
     sk_head('収支報告書｜' . $bk['org_name'] . ' ' . $bk['year'] . '年分｜' . SK_NAME); sk_top('report', $bk);
-    echo '<div class="card noprint">' . sk_h1('収支報告書の様式（第14号様式）', sk_a('表紙の事項を直す', 'cover', array('b' => $b)) . sk_a('CSV', 'csv', array('b' => $b, 't' => 'report')) . '<button class="btn sm" type="button" onclick="window.print()">印刷する</button>') . sk_msgs(sk_flash(), '')
-       . '<p>帳簿の中身を、政治資金規正法施行規則の別記第14号様式（その1〜その20）の順に並べたものです。様式と記載要領は、2026年1月1日に施行された版で確かめました。<b>この画面は下書きです。</b>提出の方法（オンラインでの提出・総務省の収支報告書作成ソフトなど）と、この印刷をそのまま出せるかは、提出先（総務省か都道府県の選挙管理委員会）に確かめてください。</p>';
+    echo '<div class="card noprint">' . sk_h1('収支報告書の様式（第14号様式）', sk_a('表紙の事項を直す', 'cover', array('b' => $b)) . sk_a('CSV', 'csv', array('b' => $b, 't' => 'report')) . sk_a('作成ソフト用の XML', 'soumu', array('b' => $b)) . '<button class="btn sm" type="button" onclick="window.print()">印刷する</button>') . sk_msgs(sk_flash(), '')
+       . '<p>帳簿の中身を、政治資金規正法施行規則の別記第14号様式（その1〜その20）の順に並べたものです。様式と記載要領は、2026年1月1日に施行された版で確かめました。<b>この画面は下書きです。</b>総務省の収支報告書作成ソフトに取り込める形（XML）は、右上の「作成ソフト用の XML」から出せます。提出の方法（オンラインでの提出など）と、この印刷をそのまま出せるかは、提出先（総務省か都道府県の選挙管理委員会）に確かめてください。</p>';
     if ($fix) echo '<div class="err">点検の「直す」が ' . $fix . ' 件残っています。先に ' . '<a href="' . h(sk_u('check', array('b' => $b))) . '">点検の結果</a>を見て直してください。</div>';
     if ($R['warn']) { echo '<h2>出す前に埋めること</h2><ul class="warnlist">'; foreach ($R['warn'] as $x) echo '<li>' . h($x) . '</li>'; echo '</ul>'; }
     echo '<h2>この出力に入らないもの</h2><ul>'; foreach ($R['skipped'] as $x) echo '<li>' . h($x) . '</li>'; echo '</ul><p class="mut">金額は、帳簿の1行を1件として見ています。数回に分けて払った1件は、帳簿で1行にまとめてください。</p></div>';
@@ -826,6 +827,20 @@ function sk_page_bank_edit(array $bk, int $id): void
 }
 
 function sk_csv_out(string $name) { header('Content-Type: text/csv; charset=utf-8'); header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode($name . '_' . date('Ymd') . '.csv')); $o = fopen('php://output', 'w'); fwrite($o, "\xEF\xBB\xBF"); return $o; }
+/** 総務省の収支報告書作成ソフトが取り込める形（XML）で出す。 */
+function sk_soumu_of(array $bk): array { $b = (int)$bk['id']; return sk_soumu_xml($bk, sk_ins($b), sk_exs($b), sk_parties($b), sk_assets($b)); }
+function sk_page_soumu(array $bk): void
+{
+    $b = (int)$bk['id']; $X = sk_soumu_of($bk); $fix = sk_count_lv(sk_findings($bk))['fix'];
+    sk_head('作成ソフト用の XML｜' . $bk['org_name'] . ' ' . $bk['year'] . '年分｜' . SK_NAME); sk_top('report', $bk);
+    echo '<div class="card">' . sk_h1('収支報告書作成ソフト用の XML', sk_a('様式の画面へ戻る', 'report', array('b' => $b)) . sk_a('XML を保存する', 'csv', array('b' => $b, 't' => 'soumu'), 'btn sm'))
+       . '<p>帳簿の中身を、総務省の「収支報告書作成ソフト」が取り込める形（XML・Shift_JIS）で書き出します。作成ソフトの「XMLデータ取込」で読み込み、足りない所を埋め、作成ソフトの項目チェックをしてから、提出用のデータを作ります。<b>ここから直接は提出できません。</b></p>'
+       . '<p>形は、作成ソフト（Excel 版）が書き出す XML（版の番号 ' . h(SK_SM_VERSION) . '）の並びに合わせています。<b>実物の作成ソフトに取り込んで確かめることは、まだできていません。</b>取り込めない・中身がずれるときは、様式の画面を見ながら作成ソフトに入れてください。金額と行の選び方は、様式の画面と同じ決まりです。</p>';
+    if ($fix) echo '<div class="err">点検の「直す」が ' . $fix . ' 件残っています。先に ' . '<a href="' . h(sk_u('check', array('b' => $b))) . '">点検の結果</a>を見て直してください。</div>';
+    echo '<table class="kv"><tr><th>明細の行</th><td>' . (int)$X['rows'] . ' 行</td></tr><tr><th>大きさ</th><td>' . number_format(strlen($X['xml'])) . ' バイト</td></tr><tr><th>中身のある様式</th><td>' . h(implode('・', sk_soumu_forms($X['umu']))) . '</td></tr></table>'
+       . '<h2>作成ソフトで入れること・直すこと</h2><ul class="warnlist">'; foreach ($X['warn'] as $x) echo '<li>' . h($x) . '</li>';
+    echo '</ul><p class="mut">氏名は、はじめの空白で姓と名に分けます。日付は和暦（R8/5/14 の形）で入ります。同じ人からの寄附・対価が2行以上あるときは、作成ソフトと同じように（小計）の行を足します。</p></div>'; sk_foot();
+}
 /** 表計算で式として動く頭の文字（前に空白や改行があっても、全角でも）には ' を付ける。数だけの値はそのまま。 */
 function sk_csv_cell($x): string { $x = (string)$x; return preg_match('/^[\s\x{3000}\x00-\x1F]*[=+\-@＝＋－＠|%]/u', $x) && !preg_match('/^-?\d+(\.\d+)?$/D', $x) || preg_match('/^[\t\r\n]/', $x) ? "'" . $x : $x; }
 function sk_put($o, array $row): void { fputcsv($o, array_map('sk_csv_cell', $row), ',', '"', ''); }
@@ -845,6 +860,7 @@ function sk_csv_maps(string $t, int $b): array
 function sk_page_csv(array $bk): void
 {
     $b = (int)$bk['id']; $t = (string)($_GET['t'] ?? '');
+    if ($t === 'soumu') { $X = sk_soumu_of($bk); header('Content-Type: application/xml; charset=Shift_JIS'); header('X-Content-Type-Options: nosniff'); header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode('収支報告書_' . preg_replace('~[\\\\/:*?"<>|\s]+~u', '_', (string)$bk['org_name']) . '_' . $bk['year'] . '.xml')); header('Content-Length: ' . strlen($X['xml'])); echo $X['xml']; return; }
     if ($t === 'findings') {
         $o = sk_csv_out('点検_' . $bk['org_name'] . '_' . $bk['year']); $R = sk_rule_list(); sk_put($o, array('区分', '記号', '見ること', '相手', '中身', '出どころ', '行の数'));
         foreach (sk_findings($bk) as $f) sk_put($o, array(sk_lv_names()[$f['lv']], $f['code'], $R[$f['code']][0], $f['who'], $f['text'], $R[$f['code']][2], count($f['ids']))); return;
