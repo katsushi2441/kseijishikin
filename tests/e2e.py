@@ -40,7 +40,7 @@ def demo(p):
         t("noindex を出さない（デモ）", pg.locator('meta[name=robots]').get_attribute("content").startswith("index"))
         pg.goto(U); body = clean(pg, "一覧"); has("見本の帳簿", body, "見本太郎後援会"); has("デモの断り", body, "これはデモです"); wide(pg, name + "home"); pg.screenshot(path=str(SHOTS / f"{name}home.png"), full_page=True)
         t("デモの画面も noindex を出さない", pg.locator('meta[name=robots]').count(), 0)
-        for page, word in (("book", "翌年への繰越し"), ("check", "点検の結果"), ("ins", "収入"), ("exs", "支出"), ("parties", "励ます会"), ("receipts", "突き合わせの結果"), ("assets", "資産等"), ("report", "宣 誓 書"), ("cover", "表紙の事項"), ("import", "取り込み")):
+        for page, word in (("book", "翌年への繰越し"), ("check", "点検の結果"), ("ins", "収入"), ("exs", "支出"), ("parties", "励ます会"), ("receipts", "突き合わせの結果"), ("bank", "読める見出しの言葉"), ("assets", "資産等"), ("report", "宣 誓 書"), ("cover", "表紙の事項"), ("import", "取り込み")):
             pg.goto(f"{U}?p={page}&b=1"); body = clean(pg, page); has(page + " の中身", body, word); wide(pg, name + page); pg.screenshot(path=str(SHOTS / f"{name}{page}.png"), full_page=True)
         pg.goto(f"{U}?p=rules"); clean(pg, "rules"); wide(pg, name + "rules"); pg.screenshot(path=str(SHOTS / f"{name}rules.png"), full_page=True)
         pg.goto(f"{U}?p=in_edit&b=1&id=7"); clean(pg, "in_edit"); wide(pg, name + "in_edit"); pg.screenshot(path=str(SHOTS / f"{name}in_edit.png"), full_page=True)
@@ -100,6 +100,20 @@ def demo(p):
     pg.locator("table a", has_text="開く").last.click(); rid = pg.url.split("id=")[1]; pg.fill("#f_r_date", "2026-02-30"); pg.click("button[name=save]"); has("読み取り：無い日付を断る", pg.inner_text("body"), "暦に無い")
     pg.once("dialog", lambda x: x.accept()); pg.click("button[name=del]"); pg.wait_for_url("**p=receipts**"); has("領収書を消した", pg.inner_text("body"), "領収書を消しました"); t("消した画像は開けない", pg.request.get(f"{U}?p=rc_file&b=1&id={rid}").status, 404)
     t("ほかの帳簿の領収書は開けない", pg.request.get(f"{U}?p=rc_file&b=2&id=1").status, 404); t("データの置き場は外から開けない", pg.request.get(BASE + "/kseijishikin_data/").status in (403, 404), True)
+    # 口座の明細：見本の結果 → 7月分を入れる（新しい順の CSV）→ 2重に入らない → 行を足す・帳簿に入れない行にする
+    K = f"{U}?p=bank&b=1"; pg.goto(K); body = pg.inner_text("body"); has("見本の明細の数", body, "明細 26 行：帳簿と合った 22・人が付けた 0・帳簿に入れない 1・未定 3"); has("帳簿に無い出金", body, "振込 カ）ミホンコウコク"); has("明細に無い振込みの収入", body, "株式会社見本商事"); t("見本は残高がつながる", pg.locator('.find[data-code=B04]').count(), 0)
+    JUL = "見本銀行,本店,普通\n日付,摘要,摘要内容,支払い金額,預かり金額,差引残高\n2026/7/30,振込,ミホンカンバン,\"22,000\",,\"1,729,960\"\n2026/7/27,振込,ミホンフドウサン（カ,\"55,000\",,\"1,751,960\"\n2026/7/25,振込,ミホン ジムイン,\"80,000\",,\"1,806,960\"\n2026/7/20,振込,ミホントウ ソウシブ,\"100,000\",,\"1,886,960\"\n2026/7/1,振込,ミホントウ ソウシブ,,\"500,000\",\"1,986,960\"\n2027/1/4,振込,ライネン,1,,1\n"
+    def imp(csv, acc="見本銀行 本店 普通"): pg.goto(K); pg.fill("#account", acc); pg.fill("#csv", csv); pg.click("button[name=imp]")
+    imp(JUL); body = pg.inner_text("body"); has("7月分を入れた", body, "5行を取り込みました。2026年でない 1 行は入れていません。"); has("入れたあとの数", body, "明細 31 行：帳簿と合った 26・人が付けた 0・帳簿に入れない 1・未定 4"); t("前の月と残高がつながる", pg.locator('.find[data-code=B04]').count(), 0); t("帳簿に無い出金が3つ", pg.locator('.find[data-code=B01]').count(), 3)
+    imp(JUL); has("同じ明細は2重に入らない", pg.inner_text("body"), "0行を取り込みました。すでに入っていた 5 行・2026年でない 1 行は入れていません。")
+    imp("日付,出金\nあした,100\n"); has("読めない明細は入れない", pg.inner_text("body"), "2行目：日付「あした」を読めません"); imp("なまえ,きんがく\na,1\n"); has("見出しの無い CSV", pg.inner_text("body"), "見出しの行が見つかりません")
+    pg.goto(K); pg.locator('.find[data-code=B01]', has_text="ミホンカンバン").locator("a", has_text="明細の行を開く").click(); body = pg.inner_text("body"); has("明細の行の画面", body, "帳簿に、金額の同じ行も、金額と日付の近い行もありません")
+    pg.select_option("select[name=kind]", "jigyo"); pg.click("button[name=mkrow]"); pg.wait_for_url("**p=ex_edit**"); has("明細から支出の行を足した", pg.inner_text("body"), "支出の行を足しました"); t("足した行の金額", pg.input_value("#f_amount"), "22000"); t("足した行の日付", pg.input_value("#f_date"), "2026-07-30"); t("足した行の相手は摘要", pg.input_value("#f_payee"), "振込 ミホンカンバン")
+    pg.goto(K); pg.locator('.find[data-code=B01]', has_text="振込手数料").locator("a", has_text="明細の行を開く").click(); pg.click("button[name=skip]"); has("わけを選ばないと断る", pg.inner_text("body"), "わけを選んでください"); pg.select_option("select[name=why]", "matome"); pg.fill("input[name=note]", "事務所費に入れた"); pg.click("button[name=skip]"); body = pg.inner_text("body"); has("帳簿に入れない行にした", body, "帳簿に入れない行にしました"); has("わけが出る", body, "事務所費に入れた")
+    pg.goto(K); t("帳簿に無い出金が1つに減る", pg.locator('.find[data-code=B01]').count(), 1); pg.locator('.find[data-code=B02] a', has_text="明細の行を開く").click(); pg.select_option("select[name=kind]", "kifu_kojin"); pg.click("button[name=mkrow]"); pg.wait_for_url("**p=in_edit**"); has("明細から収入の行を足した", pg.inner_text("body"), "収入の行を足しました"); t("足した収入の金額", pg.input_value("#f_amount"), "50000"); t("足した収入の受け方", pg.input_value("#f_method"), "furikomi")
+    pg.goto(K); t("帳簿に無い入金が消える", pg.locator('.find[data-code=B02]').count(), 0); pg.locator('.find[data-code=B03] a', has_text="収入の行を開く").click(); has("明細に無い収入の行が開く", pg.input_value("#f_name"), "株式会社見本商事")
+    pg.goto(K + "&f=all"); body = pg.inner_text("body"); has("全部の一覧", body, "入れた明細（全部）"); has("組になった行が出る", body, "2026-07-01　見本党 見本県第1区総支部　500,000円"); pg.locator("tr", has_text="2026-07-20").locator("a", has_text="開く").click(); body = pg.inner_text("body"); has("自動の組の説明", body, "日付の差が 0 日の行なので、組にしています")
+    pg.goto(K); pg.locator('.find[data-code=B01] a', has_text="明細の行を開く").click(); lid = pg.url.split("id=")[1]; pg.once("dialog", lambda x: x.accept()); pg.click("button[name=del]"); pg.wait_for_url("**p=bank**"); has("明細の行を消した", pg.inner_text("body"), "明細の行を消しました"); t("消した明細は開けない", pg.request.get(f"{U}?p=bank_edit&b=1&id={lid}").status, 404); t("ほかの帳簿の明細は開けない", pg.request.get(f"{U}?p=bank_edit&b=2&id=1").status, 404)
     # 送信の印（CSRF）が無い POST は断る
     r = pg.request.post(f"{U}?p=book_edit", form={"org_name": "x", "org_kind": "other", "year": "2026", "carry_in": "0"}); t("印の無い POST は 400", r.status, 400)
     # ほかの訪問者には見えない
@@ -132,6 +146,9 @@ def normal(p):
     s, j = post(A + "?api=mcp", {"cmd": "report", "args": {"book_id": 1}}, "testtoken-a"); txt = json.dumps(j, ensure_ascii=False); has("窓口：様式の総括表", txt, "翌年への繰越額"); has("窓口：様式は名前を出さない", txt, "見本 花子", False); has("窓口：様式は住所を出さない", txt, "ひみつ町", False)
     pg.goto(A + "?p=receipts&b=1"); has("AI の送り先が無いときの断り", pg.inner_text("body"), "AI の送り先が設定されていないので、読み取りは手で入れます"); pg.set_input_files("input[name='files[]']", str(SHOTS / "home.png")); pg.click("button[name=up]"); pg.wait_for_url("**p=receipts**"); t("AI が無ければ読むボタンは出ない", pg.locator("button[name=read]").count(), 0)
     t("入る前の人は画像を開けない", urllib.request.urlopen(A + "?p=rc_file&b=1&id=1").headers.get_content_type(), "text/html"); t("入っていれば画像が開く", pg.request.get(A + "?p=rc_file&b=1&id=1").headers["content-type"], "image/png")
+    sj = SHOTS / "meisai_sjis.csv"; sj.write_bytes("お取引日,お引出し,お預入れ,お取り扱い内容,残高\n2026/5/1,,\"10,000\",振込 ｹﾝﾎﾝ,\"10,000\"\n2026/5/2,\"3,000\",,ｶ-ﾄﾞ,\"7,000\"\n".encode("cp932"))
+    pg.goto(A + "?p=bank&b=1"); pg.set_input_files("#file", str(sj)); pg.click("button[name=imp]"); pg.wait_for_url("**p=bank**"); body = pg.inner_text("body"); has("Shift_JIS のファイルを入れる", body, "2行を取り込みました"); has("半角カナの摘要が読める", body, "振込 ｹﾝﾎﾝ"); t("入る前の人は明細を開けない", "口座の明細の取り込み" in urllib.request.urlopen(A + "?p=bank&b=1").read().decode(), False)
+    s, j = post(A + "?api=mcp", {"cmd": "bank", "args": {"book_id": 1}}, "testtoken-a"); t("窓口：明細の数", (s, j["result"]["bank"]["lines"]), (200, 2))
     s, j = post(A + "?api=mcp", {"cmd": "receipts", "args": {"book_id": 1}}, "testtoken-a"); t("窓口：領収書の数", (s, j["result"]["receipts"]["images"]), (200, 1))
     t("窓口：知らない cmd は 400", post(A + "?api=mcp", {"cmd": "drop"}, "testtoken-a")[0], 400)
     req = urllib.request.Request(A + "?api=mcp", headers={"X-Kseijishikin-Token": "testtoken-a"})

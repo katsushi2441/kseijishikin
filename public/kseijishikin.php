@@ -12,7 +12,7 @@
  *   ?p=receipts&b= 領収書（AI で読んで、支出と突き合わせる）
  *   ?p=import&b=   CSV の取り込み      ?p=csv&b=&t= CSV の書き出し               ?p=rules     決まりと出どころ
  *
- * 置くもの: kseijishikin.php / kseijishikin_seido.php / kseijishikin_houkoku.php / kseijishikin_ryoshu.php / kseijishikin-mascot.png / kseijishikin_config.php
+ * 置くもの: kseijishikin.php / kseijishikin_seido.php / kseijishikin_houkoku.php / kseijishikin_ryoshu.php / kseijishikin_koza.php / kseijishikin-mascot.png / kseijishikin_config.php
  * データ : kseijishikin_data/（SQLite。初回に .htaccess で外から読めないようにする）
  * 必要  : PHP 8.1 以上・PDO SQLite・mbstring
  *
@@ -23,6 +23,7 @@ date_default_timezone_set('Asia/Tokyo');
 require __DIR__ . '/kseijishikin_seido.php';
 require __DIR__ . '/kseijishikin_houkoku.php';
 require __DIR__ . '/kseijishikin_ryoshu.php';
+require __DIR__ . '/kseijishikin_koza.php';
 define('SK_HOME', PHP_SAPI === 'cli' && !getenv('SK_WEB_TEST') ? __DIR__ : dirname((string)($_SERVER['SCRIPT_FILENAME'] ?? __FILE__)));
 if (is_file(SK_HOME . '/kseijishikin_config.php')) require SK_HOME . '/kseijishikin_config.php';
 function sk_def(string $k, $v): void { if (!defined($k)) define($k, $v); }
@@ -172,6 +173,7 @@ function sk_db(): PDO
     sk_ensure_table($db, 'assets', sk_spec('asset'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
     sk_ensure_table($db, 'receipts', sk_spec('receipt'), "book_id INTEGER NOT NULL REFERENCES books(id), expense_id INTEGER NOT NULL DEFAULT 0, file TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL DEFAULT '', sha TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, orig TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'new', checked TEXT NOT NULL DEFAULT '', ai_raw TEXT NOT NULL DEFAULT '', ai_err TEXT NOT NULL DEFAULT '', ai_at TEXT NOT NULL DEFAULT ''");
     $db->exec('CREATE TABLE IF NOT EXISTS ai_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, receipt_id INTEGER NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 0, ms INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS r_b ON receipts(book_id, expense_id)');
+    $db->exec("CREATE TABLE IF NOT EXISTS bank_lines (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, updated_at TEXT, book_id INTEGER NOT NULL REFERENCES books(id), account TEXT NOT NULL DEFAULT '', date TEXT NOT NULL DEFAULT '', out_amt INTEGER NOT NULL DEFAULT 0, in_amt INTEGER NOT NULL DEFAULT 0, balance TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', k TEXT NOT NULL DEFAULT '', side TEXT NOT NULL DEFAULT '', row_id INTEGER NOT NULL DEFAULT 0, skip TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT ''); CREATE INDEX IF NOT EXISTS bl_b ON bank_lines(book_id, account, date)");
     sk_ensure_table($db, 'incomes', sk_spec_cols('income'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
     sk_ensure_table($db, 'expenses', sk_spec_cols('expense'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
     $db->exec('CREATE INDEX IF NOT EXISTS i_b ON incomes(book_id, date); CREATE INDEX IF NOT EXISTS e_b ON expenses(book_id, date); CREATE INDEX IF NOT EXISTS p_b ON parties(book_id); CREATE INDEX IF NOT EXISTS a_b ON assets(book_id)');
@@ -292,7 +294,7 @@ function sk_top(string $on = '', ?array $book = null): void
     echo '<header class="top"><div class="wrap"><a class="brand" href="' . h(sk_u()) . '"><img src="kseijishikin-mascot.png" width="32" height="36" alt="Kurage"><span>' . SK_NAME . '<small>' . h(SK_OFFICE_NAME) . '</small></span></a>';
     if ($on !== 'login') {
         echo '<nav class="tabs"><a class="' . ($on === '' ? 'on' : '') . '" href="' . h(sk_u()) . '">帳簿の一覧</a>';
-        if ($book) foreach (array('book' => '集計', 'check' => '点検', 'ins' => '収入', 'exs' => '支出', 'receipts' => '領収書', 'parties' => 'パーティー', 'assets' => '資産等', 'report' => '収支報告書', 'import' => '取り込み') as $p => $t) echo '<a class="' . ($p === $on ? 'on' : '') . '" href="' . h(sk_u($p, array('b' => $book['id']))) . '">' . h($t) . '</a>';
+        if ($book) foreach (array('book' => '集計', 'check' => '点検', 'ins' => '収入', 'exs' => '支出', 'receipts' => '領収書', 'bank' => '口座明細', 'parties' => 'パーティー', 'assets' => '資産等', 'report' => '収支報告書', 'import' => '取り込み') as $p => $t) echo '<a class="' . ($p === $on ? 'on' : '') . '" href="' . h(sk_u($p, array('b' => $book['id']))) . '">' . h($t) . '</a>';
         echo '</nav>';
     }
     echo '</div></header><div class="wrap">';
@@ -374,7 +376,7 @@ if (PHP_SAPI !== 'cli' || getenv('SK_WEB_TEST')) {
     if (sk_post() && !$_POST && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) { sk_404('送ったファイルが大きすぎて、受け取れませんでした。行を分けて、もう一度送ってください（何も保存されていません）', 413); exit; }
     if (sk_post() && !sk_csrf_ok()) { sk_404('画面が古くなっています。前の画面を開き直して、もう一度送ってください', 400); exit; }
     $free = array('' => 'home', 'book_edit' => 'book_edit', 'rules' => 'rules');   // 帳簿を選ばずに開ける画面
-    $need = array('book' => 'book', 'check' => 'check', 'ins' => 'ins', 'in_edit' => 'in_edit', 'exs' => 'exs', 'ex_edit' => 'ex_edit', 'parties' => 'parties', 'party_edit' => 'party_edit', 'import' => 'import', 'csv' => 'csv', 'report' => 'report', 'cover' => 'cover', 'assets' => 'assets', 'asset_edit' => 'asset_edit', 'receipts' => 'receipts', 'rc_edit' => 'rc_edit', 'rc_file' => 'rc_file');
+    $need = array('book' => 'book', 'check' => 'check', 'ins' => 'ins', 'in_edit' => 'in_edit', 'exs' => 'exs', 'ex_edit' => 'ex_edit', 'parties' => 'parties', 'party_edit' => 'party_edit', 'import' => 'import', 'csv' => 'csv', 'report' => 'report', 'cover' => 'cover', 'assets' => 'assets', 'asset_edit' => 'asset_edit', 'receipts' => 'receipts', 'rc_edit' => 'rc_edit', 'rc_file' => 'rc_file', 'bank' => 'bank', 'bank_edit' => 'bank_edit');
     if (isset($free[$p])) ('sk_page_' . $free[$p])($id);
     elseif (isset($need[$p])) { $book = sk_book($b); if (!$book) sk_404('帳簿が見つかりません'); else ('sk_page_' . $need[$p])($book, $id); }
     else sk_404();
@@ -408,7 +410,7 @@ function sk_page_book_edit(int $id): void
     $bk = sk_book($id); $spec = sk_spec('book'); $v = $bk ?: array('year' => date('Y', strtotime('-3 months')), 'carry_in' => '0'); $err = '';
     if ($id && !$bk) { sk_404('帳簿が見つかりません'); return; }
     if (sk_post() && isset($_POST['del']) && $bk) {
-        sk_db()->beginTransaction(); foreach (sk_rcs($id) as $r) sk_rc_unlink($r); foreach (array('incomes', 'expenses', 'parties', 'assets', 'receipts') as $t) sk_exec('DELETE FROM ' . $t . ' WHERE book_id = ?', array($id)); sk_exec('DELETE FROM books WHERE id = ?', array($id)); sk_db()->commit();
+        sk_db()->beginTransaction(); foreach (sk_rcs($id) as $r) sk_rc_unlink($r); foreach (array('incomes', 'expenses', 'parties', 'assets', 'receipts', 'bank_lines') as $t) sk_exec('DELETE FROM ' . $t . ' WHERE book_id = ?', array($id)); sk_exec('DELETE FROM books WHERE id = ?', array($id)); sk_db()->commit();
         sk_flash('「' . $bk['org_name'] . '」' . $bk['year'] . '年分の帳簿を消しました。'); sk_go(sk_u()); return;
     }
     if (sk_post()) {
@@ -497,7 +499,7 @@ function sk_row_form(array $bk, int $id, string $table, string $specName, string
     $back = ($_GET['back'] ?? '') === 'check' ? 'check' : $list;
     if (sk_post() && isset($_POST['del']) && $row) {
         if ($table === 'parties' && sk_one('SELECT id FROM incomes WHERE book_id = ? AND party_id = ?', array($b, $id))) $err = 'このパーティーの対価の行が収入に入っています。先に、その行を直すか消してください。';
-        else { if ($table === 'expenses') sk_exec('UPDATE receipts SET expense_id = 0 WHERE book_id = ? AND expense_id = ?', array($b, $id)); sk_exec('DELETE FROM ' . $table . ' WHERE id = ? AND book_id = ?', array($id, $b)); sk_flash('消しました。'); sk_go(sk_u($back, array('b' => $b))); return; }
+        else { if ($table === 'expenses') sk_exec('UPDATE receipts SET expense_id = 0 WHERE book_id = ? AND expense_id = ?', array($b, $id)); if ($table === 'expenses' || $table === 'incomes') sk_exec("UPDATE bank_lines SET side = '', row_id = 0 WHERE book_id = ? AND side = ? AND row_id = ?", array($b, $table === 'expenses' ? 'ex' : 'in', $id)); sk_exec('DELETE FROM ' . $table . ' WHERE id = ? AND book_id = ?', array($id, $b)); sk_flash('消しました。'); sk_go(sk_u($back, array('b' => $b))); return; }
     } elseif (sk_post()) {
         [$v, $err] = sk_read($spec, $_POST);
         if ($err === '' && $check) $err = $check($v, $bk);
@@ -725,6 +727,104 @@ function sk_page_rc_edit(array $bk, int $id): void
     echo '</div>';
     sk_foot();
 }
+/* ================= 口座の明細 ================= */
+function sk_kzs(int $b): array { return sk_all('SELECT * FROM bank_lines WHERE book_id = ? ORDER BY account, date, id', array($b)); }
+function sk_kz_findings(array $bk): array { $b = (int)$bk['id']; return sk_kz_review($bk, sk_ins($b), sk_exs($b), sk_kzs($b)); }
+/** 明細の CSV を入れる。戻り値は [知らせ, エラー]。1行でも読めなければ、何も入れない。前に入れた行は、もう一度入れない。 */
+function sk_kz_import(array $bk, string $account, string $csv): array
+{
+    $b = (int)$bk['id']; $account = mb_substr(trim((string)preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $account)), 0, 60);
+    if (trim($csv) === '') return array('', 'CSV がありません。ファイルを選ぶか、貼ってください。');
+    [$ls, $errs, $info] = sk_kz_read(sk_csv_parse($csv), (string)$bk['year'], SK_IMPORT_MAX);
+    if ($errs) return array('', "取り込めませんでした（何も入れていません）。\n" . implode("\n", $errs));
+    $have = array(); foreach (sk_all('SELECT k, COUNT(*) c FROM bank_lines WHERE book_id = ? GROUP BY k', array($b)) as $r) $have[(string)$r['k']] = (int)$r['c'];
+    $new = sk_kz_fresh($account, $ls, $have);
+    if (SK_DEMO && array_sum($have) + count($new) > 600) return array('', 'デモでは、明細は600行までです。');
+    sk_db()->beginTransaction(); foreach ($new as $l) sk_insert('bank_lines', $l + array('book_id' => $b, 'account' => $account)); sk_db()->commit();
+    $x = array(); if (count($ls) - count($new)) $x[] = 'すでに入っていた ' . (count($ls) - count($new)) . ' 行'; if ($info['other_year']) $x[] = $bk['year'] . '年でない ' . $info['other_year'] . ' 行'; if ($info['skipped']) $x[] = '金額の無い ' . $info['skipped'] . ' 行';
+    return array(count($new) . '行を取り込みました。' . ($x ? implode('・', $x) . 'は入れていません。' : ''), '');
+}
+function sk_kz_row_text(array $r, string $side): string { return $r['date'] . '　' . ($side === 'ex' ? $r['payee'] : $r['name']) . '　' . sk_yen((int)$r['amount']); }
+function sk_kz_state(array $l, array $M): string { $m = $M[(int)$l['id']] ?? null; return $m ? sk_tag('ok', $m['how'] === 'manual' ? '付けた' : '合った') : ((string)$l['skip'] !== '' ? sk_tag('gray', '帳簿に入れない') : sk_tag('chk', '未定')); }
+function sk_page_bank(array $bk): void
+{
+    $b = (int)$bk['id']; $err = ''; $acc = ''; $text = '';
+    if (sk_post() && isset($_POST['imp'])) {
+        $acc = is_string($_POST['account'] ?? null) ? $_POST['account'] : ''; $text = is_string($_POST['csv'] ?? null) ? $_POST['csv'] : '';
+        if (!empty($_FILES['file']['tmp_name']) && is_uploaded_file($_FILES['file']['tmp_name'])) $text = (string)file_get_contents($_FILES['file']['tmp_name']);
+        [$msg, $err] = sk_kz_import($bk, $acc, $text); if ($err === '') { sk_flash($msg); sk_go(sk_u('bank', array('b' => $b))); return; }
+    } elseif (sk_post() && isset($_POST['delacc'])) {
+        sk_exec('DELETE FROM bank_lines WHERE book_id = ? AND account = ?', array($b, is_string($_POST['acc'] ?? null) ? $_POST['acc'] : '')); sk_flash('その口座の明細を消しました。'); sk_go(sk_u('bank', array('b' => $b))); return;
+    }
+    $ls = sk_kzs($b); $ins = sk_ins($b); $exs = sk_exs($b); $M = sk_kz_match($ls, $ins, $exs); $F = sk_kz_review($bk, $ins, $exs, $ls); $c = sk_count_lv($F); $R = sk_kz_rules();
+    $L = array('in' => array(), 'ex' => array()); foreach ($ins as $r) $L['in'][(int)$r['id']] = $r; foreach ($exs as $r) $L['ex'][(int)$r['id']] = $r;
+    $n = array('auto' => 0, 'manual' => 0, 'skip' => 0, 'open' => 0); $by = array();
+    foreach ($ls as $l) { $m = $M[(int)$l['id']] ?? null; $n[$m ? $m['how'] : ((string)$l['skip'] !== '' ? 'skip' : 'open')]++; $by[(string)$l['account']][] = $l; }
+    $all = ($_GET['f'] ?? '') === 'all';
+    sk_head('口座明細｜' . $bk['org_name'] . '｜' . SK_NAME); sk_top('bank', $bk);
+    echo '<div class="card"><h1>口座の明細の取り込みと突き合わせ</h1>' . sk_msgs(sk_flash(), $err)
+       . '<p class="mut">銀行のインターネットバンキングから書き出した入出金明細の CSV を入れると、帳簿の収入・支出と比べます。金額が同じで日付の差が3日までの行を組にし、明細にあって帳簿に無いもの、帳簿では振込みで受けたのに明細に無いものを知らせます。帳簿の行は書き換えません。同じ明細をもう一度入れても、行は2重に入りません。' . $bk['year'] . '年でない行は入れません。</p>'
+       . '<form method="post" enctype="multipart/form-data">' . sk_csrf() . '<label class="f" for="account">口座の名前（口座が2つ以上あるときに分けます）</label><input type="text" id="account" name="account" maxlength="60" value="' . h($acc) . '" placeholder="例：見本銀行 本店 普通" style="max-width:420px">'
+       . '<label class="f" for="file">CSV のファイル（UTF-8 か Shift_JIS）</label><input type="file" id="file" name="file" accept=".csv,text/csv"><label class="f" for="csv">または、ここに貼る</label><textarea id="csv" name="csv" style="min-height:120px;font-family:monospace;font-size:13px">' . h($text) . '</textarea><p style="margin-top:12px"><button class="btn" name="imp" value="1">明細を取り込む</button></p></form></div>';
+    echo '<div class="card"><h2>突き合わせの結果　' . sk_lv_cells($c) . '</h2>';
+    if (!$ls) echo '<p class="mut">まだ明細が入っていません。</p>';
+    else { echo '<p>明細 ' . count($ls) . ' 行：帳簿と合った ' . $n['auto'] . '・人が付けた ' . $n['manual'] . '・帳簿に入れない ' . $n['skip'] . '・未定 ' . $n['open'] . '</p>'; if (!$F) echo '<p class="ok-msg">食い違いは見つかりませんでした（入れた明細の範囲で。現金でのやりとりは、ここでは分かりません）。</p>'; }
+    foreach ($F as $f) { $links = array(); foreach ($f['ln'] as $x) $links[] = '<a href="' . h(sk_u('bank_edit', array('b' => $b, 'id' => $x))) . '">明細の行を開く</a>'; foreach ($f['in'] as $x) $links[] = '<a href="' . h(sk_u('in_edit', array('b' => $b, 'id' => $x))) . '">収入の行を開く</a>'; foreach ($f['ex'] as $x) $links[] = '<a href="' . h(sk_u('ex_edit', array('b' => $b, 'id' => $x))) . '">支出の行を開く</a>';
+        if ($f['code'] === 'B06') $links[] = '<a href="' . h(sk_u('book_edit', array('id' => $b))) . '">帳簿を直す</a>';
+        echo '<div class="find" data-code="' . h($f['code']) . '">' . sk_tag($f['lv'], sk_lv_names()[$f['lv']]) . ' <b>' . h($R[$f['code']][0]) . '</b><ul><li>' . ($f['who'] !== '' ? '<b>' . h($f['who']) . '</b>　' : '') . h($f['text']) . ' ' . implode(' ', $links) . '</li></ul></div>'; }
+    echo '</div>';
+    if ($ls) {
+        $rows = array();
+        foreach ($ls as $l) { $m = $M[(int)$l['id']] ?? null; if (!$all && ($m || (string)$l['skip'] !== '')) continue;
+            $rows[] = array(h($l['date']), h($l['account']), h($l['summary']), (int)$l['out_amt'] ? h(sk_yen((int)$l['out_amt'])) : '', (int)$l['in_amt'] ? h(sk_yen((int)$l['in_amt'])) : '', (string)$l['balance'] !== '' ? h(sk_yen((int)$l['balance'])) : '',
+                sk_kz_state($l, $M) . ($m ? ' ' . h(sk_kz_row_text($L[$m['side']][$m['id']], $m['side'])) : ((string)$l['skip'] !== '' ? ' ' . h(sk_kz_skips()[$l['skip']] ?? '') : '')), sk_a('開く', 'bank_edit', array('b' => $b, 'id' => $l['id']))); }
+        echo '<div class="card">' . sk_h1($all ? '入れた明細（全部）' : '入れた明細（未定の行）', $all ? sk_a('未定の行だけ', 'bank', array('b' => $b)) : sk_a('全部を見る', 'bank', array('b' => $b, 'f' => 'all'))) . sk_table(array('日付', '口座', '摘要', '出金', '入金', '残高', '帳簿の行', ''), $rows, '未定の行はありません。', array(3, 4, 5)) . '</div>';
+        $rows = array(); foreach ($by as $a => $x) { $last = $x[count($x) - 1];
+            $rows[] = array(h($a !== '' ? $a : '（名前なし）'), count($x), h($x[0]['date'] . ' 〜 ' . $last['date']), (string)$last['balance'] !== '' ? h(sk_yen((int)$last['balance'])) : '', '<form method="post" onsubmit="return confirm(\'この口座の明細を全部消します。帳簿の行は消えません。よろしいですか？\')">' . sk_csrf() . '<input type="hidden" name="acc" value="' . h($a) . '"><button class="btn gray sm" name="delacc" value="1">この口座の明細を消す</button></form>'); }
+        echo '<div class="card"><h2>口座</h2>' . sk_table(array('口座', '行', '期間', '最後の残高', ''), $rows, '', array(1, 3)) . '</div>';
+    }
+    $w = array(); foreach (array('date' => '日付', 'out' => '出金', 'in' => '入金', 'amount' => '入出金（1列で、出金がマイナスのもの）', 'balance' => '残高', 'summary' => '摘要') as $k => $t) $w[] = '<li><b>' . $t . '</b>：' . h(implode('／', sk_kz_heads()[$k])) . '</li>';
+    echo '<div class="card"><h2>読める見出しの言葉</h2><p class="mut">見出しの行は、CSV のはじめの40行の中から探します（上に口座の番号などの行があってもかまいません）。「お」「（円）」と送りがなは、無いものとして読みます（「お支払金額」「支払い金額（円）」は「支払金額」）。読めないときは、CSV の見出しを下の言葉に書き換えてから入れてください。</p><ul>' . implode('', $w) . '</ul></div>';
+    sk_foot();
+}
+function sk_page_bank_edit(array $bk, int $id): void
+{
+    $b = (int)$bk['id']; $l = sk_row('bank_lines', $id, $b); if (!$l) { sk_404('行が見つかりません'); return; } $err = ''; $here = sk_u('bank_edit', array('b' => $b, 'id' => $id));
+    $out = (int)$l['out_amt'] > 0; $side = $out ? 'ex' : 'in'; $table = $out ? 'expenses' : 'incomes'; $amt = $out ? (int)$l['out_amt'] : (int)$l['in_amt']; $kinds = $out ? sk_ex_kinds() : sk_in_kinds(); $name = $out ? '支出' : '収入';
+    if (sk_post() && isset($_POST['del'])) { sk_exec('DELETE FROM bank_lines WHERE id = ? AND book_id = ?', array($id, $b)); sk_flash('明細の行を消しました。'); sk_go(sk_u('bank', array('b' => $b))); return; }
+    if (sk_post() && isset($_POST['attach'])) { $r = sk_row($table, is_scalar($_POST['attach']) ? (int)$_POST['attach'] : 0, $b);
+        if (!$r) $err = '帳簿の行が見つかりません。'; else { sk_update('bank_lines', $id, array('side' => $side, 'row_id' => (int)$r['id'], 'skip' => '', 'note' => '')); sk_flash('帳簿の行に付けました。'); sk_go($here); return; } }
+    if (sk_post() && (isset($_POST['detach']) || isset($_POST['unskip']))) { sk_update('bank_lines', $id, array('side' => '', 'row_id' => 0, 'skip' => '', 'note' => '')); sk_flash(isset($_POST['detach']) ? '帳簿の行から外しました。' : '帳簿と比べる行に戻しました。'); sk_go($here); return; }
+    if (sk_post() && isset($_POST['skip'])) { $why = is_string($_POST['why'] ?? null) ? $_POST['why'] : '';
+        if (!isset(sk_kz_skips()[$why])) $err = 'わけを選んでください。'; else { sk_update('bank_lines', $id, array('side' => '', 'row_id' => 0, 'skip' => $why, 'note' => mb_substr(trim(is_string($_POST['note'] ?? null) ? $_POST['note'] : ''), 0, 100))); sk_flash('帳簿に入れない行にしました。'); sk_go($here); return; } }
+    if (sk_post() && isset($_POST['mkrow'])) { $kind = is_string($_POST['kind'] ?? null) ? $_POST['kind'] : '';
+        if (!isset($kinds[$kind])) $err = $name . 'の項目を選んでください。';
+        else { $v = array('book_id' => $b, 'date' => $l['date'], 'kind' => $kind, 'amount' => $amt, 'memo' => '口座の明細から足した行') + ($out ? array('payee' => $l['summary']) : array('name' => $l['summary'], 'method' => 'furikomi', 'party_id' => 0));
+            $rid = sk_insert($table, $v); sk_update('bank_lines', $id, array('side' => $side, 'row_id' => $rid, 'skip' => '', 'note' => '')); sk_flash($name . 'の行を足しました。明細の摘要をそのまま名前に入れてあります。名前・住所・項目を確かめて保存してください。'); sk_go(sk_u($out ? 'ex_edit' : 'in_edit', array('b' => $b, 'id' => $rid))); return; } }
+    $ls = sk_kzs($b); $ins = sk_ins($b); $exs = sk_exs($b); $M = sk_kz_match($ls, $ins, $exs); $m = $M[$id] ?? null; $rows = $out ? $exs : $ins; $used = array(); foreach ($M as $lid => $x) if ($lid !== $id && $x['side'] === $side) $used[$x['id']] = 1;
+    $cur = null; if ($m) foreach ($rows as $r) if ((int)$r['id'] === $m['id']) $cur = $r;
+    sk_head('口座明細｜' . $bk['org_name'] . '｜' . SK_NAME); sk_top('bank', $bk);
+    echo '<div class="card">' . sk_h1('明細の行', sk_kz_state($l, $M)) . sk_msgs(sk_flash(), $err) . '<p><b>' . h($l['date']) . '　' . ($out ? '出金' : '入金') . ' ' . h(sk_yen($amt)) . '</b>　' . h($l['summary']) . '</p><p class="mut">' . ((string)$l['account'] !== '' ? '口座：' . h($l['account']) . '　' : '') . ((string)$l['balance'] !== '' ? 'この行のあとの残高：' . h(sk_yen((int)$l['balance'])) : '') . '</p>'
+       . '<div class="bar" style="margin-top:10px">' . sk_a('一覧へ', 'bank', array('b' => $b), 'btn gray sm') . '<form method="post" onsubmit="return confirm(\'この明細の行を消します。帳簿の行は消えません。よろしいですか？\')">' . sk_csrf() . '<button class="btn gray sm" name="del" value="1">この明細の行を消す</button></form></div></div>';
+    echo '<div class="card"><h2>帳簿の行</h2>';
+    if ($cur) { echo '<p><b>' . h(sk_kz_row_text($cur, $side)) . '</b>　' . h($kinds[$cur['kind']][0] ?? '') . '　' . sk_a($name . 'の行を開く', $out ? 'ex_edit' : 'in_edit', array('b' => $b, 'id' => $cur['id'])) . '</p>';
+        if ((int)$cur['amount'] !== $amt) echo '<ul><li>' . sk_tag('chk', '確かめる') . ' 金額：明細は「' . h(sk_yen($amt)) . '」、帳簿は「' . h(sk_yen((int)$cur['amount'])) . '」</li></ul>';
+        if ($m['how'] === 'manual') echo '<form method="post">' . sk_csrf() . '<button class="btn gray sm" name="detach" value="1">この行から外す</button></form>';
+        else echo '<p class="mut">金額が同じで、日付の差が ' . (int)$m['days'] . ' 日の行なので、組にしています。違うときは、下の候補から付け直すか、帳簿に入れない行にします。</p>';
+    } elseif ((string)$l['skip'] !== '') echo '<p>帳簿に入れない行です：<b>' . h(sk_kz_skips()[$l['skip']] ?? '') . '</b>　' . h($l['note']) . '</p><form method="post">' . sk_csrf() . '<button class="btn gray sm" name="unskip" value="1">帳簿と比べる行に戻す</button></form>';
+    if (!$m || $m['how'] === 'auto') {
+        if ((string)$l['skip'] === '') { $t = array();
+            foreach (sk_kz_candidates($l, $rows, $used) as $x) { $r = $x['row']; if ($cur && (int)$r['id'] === (int)$cur['id']) continue; $t[] = array(h($r['date']), h($out ? $r['payee'] : $r['name']), h(sk_yen((int)$r['amount'])), h($kinds[$r['kind']][0] ?? ''), h($x['why']), '<form method="post">' . sk_csrf() . '<button class="btn sm" name="attach" value="' . (int)$r['id'] . '">この行に付ける</button></form>'); }
+            echo '<h3 class="g">' . ($cur ? 'ほかの候補' : '候補') . '</h3>' . sk_table(array('年月日', $out ? '支出を受けた者' : '名前', '金額', '項目', '合っている所', ''), $t, $cur ? 'ほかに、金額の同じ行はありません。' : '帳簿に、金額の同じ行も、金額と日付の近い行もありません。', array(2)); }
+        if (!$cur && (string)$l['skip'] === '') { $o = '<option value="">（項目を選ぶ）</option>'; foreach ($kinds as $k => $d) $o .= '<option value="' . h($k) . '">' . h($d[0]) . '</option>';
+            echo '<h3 class="g">帳簿に無い' . $name . 'のとき</h3><form method="post" class="bar">' . sk_csrf() . '<select name="kind" aria-label="' . $name . 'の項目" style="max-width:300px">' . $o . '</select><button class="btn ghost sm" name="mkrow" value="1">この明細で' . $name . 'の行を足す</button></form><p class="mut">足した行は、そのあと開いて、名前・住所・項目を人が確かめます。</p>'; }
+        if ((string)$l['skip'] === '') { $o = '<option value="">（わけを選ぶ）</option>'; foreach (sk_kz_skips() as $k => $d) $o .= '<option value="' . h($k) . '">' . h($d) . '</option>';
+            echo '<h3 class="g">帳簿に入れない行のとき</h3><form method="post" class="bar">' . sk_csrf() . '<select name="why" aria-label="帳簿に入れないわけ" style="max-width:300px">' . $o . '</select><input type="text" name="note" maxlength="100" aria-label="メモ" placeholder="メモ（例：定期預金へ）" style="max-width:260px"><button class="btn ghost sm" name="skip" value="1">帳簿に入れない行にする</button></form>'; }
+    }
+    echo '</div>';
+    sk_foot();
+}
+
 function sk_csv_out(string $name) { header('Content-Type: text/csv; charset=utf-8'); header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode($name . '_' . date('Ymd') . '.csv')); $o = fopen('php://output', 'w'); fwrite($o, "\xEF\xBB\xBF"); return $o; }
 /** 表計算で式として動く頭の文字（前に空白や改行があっても、全角でも）には ' を付ける。数だけの値はそのまま。 */
 function sk_csv_cell($x): string { $x = (string)$x; return preg_match('/^[\s\x{3000}\x00-\x1F]*[=+\-@＝＋－＠|%]/u', $x) && !preg_match('/^-?\d+(\.\d+)?$/D', $x) || preg_match('/^[\t\r\n]/', $x) ? "'" . $x : $x; }
@@ -834,7 +934,7 @@ function sk_api_mcp(): void
 function sk_mcp_cmd(string $cmd, array $a): array
 {
     $note = sk_disclaimer(); $bk = null;
-    if (in_array($cmd, array('summary', 'findings', 'report', 'receipts'), true)) { $bk = sk_book(is_scalar($a['book_id'] ?? 0) ? (int)$a['book_id'] : 0); if (!$bk) return array('_error' => 'book_id の帳簿が見つかりません（books で一覧を読めます）', '_code' => 404); }
+    if (in_array($cmd, array('summary', 'findings', 'report', 'receipts', 'bank'), true)) { $bk = sk_book(is_scalar($a['book_id'] ?? 0) ? (int)$a['book_id'] : 0); if (!$bk) return array('_error' => 'book_id の帳簿が見つかりません（books で一覧を読めます）', '_code' => 404); }
     $head = fn(array $b) => array('book_id' => (int)$b['id'], 'org_name' => $b['org_name'], 'year' => (int)$b['year'], 'org_kind' => sk_org_kinds()[$b['org_kind']][0] ?? '');
     if ($cmd === 'books') { $o = array(); foreach (sk_books() as $b) $o[] = $head($b) + array('findings' => sk_count_lv(sk_findings($b))); return array('books' => $o, 'note' => $note); }
     if ($cmd === 'summary') {
@@ -855,8 +955,14 @@ function sk_mcp_cmd(string $cmd, array $a): array
         $st = array('images' => count($rcs), 'not_read' => 0, 'read_by_ai' => 0, 'checked_by_person' => 0, 'attached_to_expense' => 0); foreach ($rcs as $r) { if ((string)$r['checked'] === '1') $st['checked_by_person']++; elseif ((string)$r['state'] === 'read') $st['read_by_ai']++; else $st['not_read']++; if ((int)$r['expense_id'] > 0) $st['attached_to_expense']++; }
         return $head($bk) + array('receipts' => $st, 'findings' => $o, 'note' => '領収書の画像と、発行した者の住所は、ここからは出しません。AI の読み取りは、人が画像と見比べて確かめるものです。' . $note);
     }
+    if ($cmd === 'bank') {
+        $b = (int)$bk['id']; $R = sk_kz_rules(); $ls = sk_kzs($b); $M = sk_kz_match($ls, sk_ins($b), sk_exs($b)); $o = array(); foreach (sk_kz_findings($bk) as $f) $o[] = array('level' => sk_lv_names()[$f['lv']], 'code' => $f['code'], 'title' => $R[$f['code']][0], 'who' => $f['who'], 'text' => $f['text']);
+        $st = array('lines' => count($ls), 'accounts' => count(array_unique(array_column($ls, 'account'))), 'from' => $ls ? min(array_column($ls, 'date')) : '', 'to' => $ls ? max(array_column($ls, 'date')) : '', 'matched_by_amount_and_date' => 0, 'attached_by_person' => 0, 'not_for_ledger' => 0, 'open' => 0);
+        foreach ($ls as $l) { $m = $M[(int)$l['id']] ?? null; $st[$m ? ($m['how'] === 'manual' ? 'attached_by_person' : 'matched_by_amount_and_date') : ((string)$l['skip'] !== '' ? 'not_for_ledger' : 'open')]++; }
+        return $head($bk) + array('bank' => $st, 'findings' => $o, 'note' => '口座の明細と帳簿を、金額と日付で比べた結果です。明細の摘要（振り込んだ人の名前など）が入ります。現金でのやりとりは分かりません。' . $note);
+    }
     if ($cmd === 'rules') { $o = array(); foreach (sk_sources() as $s) $o[] = array('title' => $s[0], 'text' => $s[1], 'source' => $s[2]); return array('rules' => $o, 'not_checked' => sk_not_checked(), 'note' => $note); }
-    return array('_error' => '知らない cmd です（books / summary / findings / report / receipts / rules）', '_code' => 400);
+    return array('_error' => '知らない cmd です（books / summary / findings / report / receipts / bank / rules）', '_code' => 400);
 }
 
 /* ================= デモの見本 ================= */

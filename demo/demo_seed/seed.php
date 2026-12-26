@@ -68,5 +68,12 @@ function sk_demo_seed_run(PDO $db): void
         $rc('insatsu', array('state' => 'read', 'expense_id' => $eid('株式会社見本印刷', 38500), 'r_date' => '2026-09-01', 'r_amount' => '35800', 'r_payee' => '株式会社見本印刷', 'r_address' => '見本県見本市工場町9-1', 'r_purpose' => '案内状 印刷代として', 'r_to' => '見本太郎後援会 様'));
         foreach (array('shoten', 'bungu', 'taxi') as $f) $rc($f);
     }
+    // 見本の口座の明細（1月〜6月）。帳簿に無い出金2行・入金1行と、現金の引き出し1行を入れてある。帳簿の 6/25 の振込みの寄附は、明細に無い。
+    $bal = 1180000; $bl = function (string $d, int $out, int $in, string $sum, array $x = array()) use ($ins, $a, &$bal): void { $bal += $in - $out; $l = array('date' => $d, 'out_amt' => $out, 'in_amt' => $in, 'balance' => (string)$bal, 'summary' => $sum);
+        $ins('bank_lines', $l + $x + array('book_id' => $a, 'account' => '見本銀行 本店 普通', 'k' => sk_kz_key('見本銀行 本店 普通', $l))); };
+    $B = array(); for ($m = 1; $m <= 6; $m++) { $B[] = array(sprintf('2026-%02d-10', $m), 0, 3000 * (10 + $m), '振込 ミホンコウエンカイ カイヒ'); $B[] = array(sprintf('2026-%02d-25', $m), 80000, 0, '振込 ミホン ジムイン'); $B[] = array(sprintf('2026-%02d-27', $m), 55000, 0, '振込 ミホンフドウサン（カ'); }
+    $B[] = array('2026-02-20', 0, 1000000, '振込 ミホン ジロウ'); $B[] = array('2026-03-05', 0, 30000, '振込 ミホン ハナコ'); $B[] = array('2026-03-16', 6600, 0, '口座振替 ミホンデンリヨク');
+    $B[] = array('2026-04-01', 100000, 0, 'カード 現金', array('skip' => 'genkin', 'note' => '小口の現金')); $B[] = array('2026-04-28', 440, 0, '振込手数料'); $B[] = array('2026-05-20', 33000, 0, '振込 カ）ミホンコウコク'); $B[] = array('2026-06-05', 0, 50000, '振込 ミホン イチロウ'); $B[] = array('2026-06-18', 66000, 0, '振込 ミホンカイカン');
+    usort($B, fn($x, $y) => array($x[0], $x[1]) <=> array($y[0], $y[1])); foreach ($B as $x) $bl($x[0], $x[1], $x[2], $x[3], $x[4] ?? array());
     $db->commit();
 }

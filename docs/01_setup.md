@@ -2,7 +2,7 @@
 
 必要なもの：PHP 8.1 以上・PDO SQLite・mbstring。
 
-1. `public/` の中の `kseijishikin.php`・`kseijishikin_seido.php`・`kseijishikin_houkoku.php`・`kseijishikin_ryoshu.php`・`kseijishikin-mascot.png`・`.htaccess` を、サーバーの同じフォルダに置きます。
+1. `public/` の中の `kseijishikin.php`・`kseijishikin_seido.php`・`kseijishikin_houkoku.php`・`kseijishikin_ryoshu.php`・`kseijishikin_koza.php`・`kseijishikin-mascot.png`・`.htaccess` を、サーバーの同じフォルダに置きます。
 2. `kseijishikin_config.php.example` を `kseijishikin_config.php` という名前で同じ場所に置き、`SK_PASS` に長い合言葉を書きます（空のままでは入れません）。
 3. ブラウザで `kseijishikin.php` を開き、合言葉で入ります。初めて開いたときに、データの置き場（`kseijishikin_data/`）ができます。
 4. 「帳簿を足す」で、団体の名前・種類・年・前年からの繰越額を入れます。
@@ -24,6 +24,12 @@ define('SK_AI_PER_DAY', 500);                        // 1日に AI で読む枚�
 - 領収書の画像は、ここに書いた送り先へ送られます。外のサービスを使うときは、そのサービスが画像をどう扱うかを確かめてください。
 - `SK_AI_BASE` を空のままにすると、AI は使わず、読み取りを手で入れます。
 - 領収書の写しは、`kseijishikin_data/receipts/` に、推測できない名前で入ります。画面からは、入った人だけが開けます。
+
+## 口座の明細の CSV
+
+「口座明細」で、銀行の入出金明細の CSV を入れます。見出しの行（「日付」と、「出金」「入金」か「入出金」に当たる列）を、はじめの40行の中から探します。
+読める見出しの言葉は、画面の下に載っています。お使いの銀行の言葉が無いときは、CSV の見出しを書き換えるか、`kseijishikin_koza.php` の `sk_kz_heads()` に言葉を足します。
+口座が2つ以上あるときは、「口座の名前」を変えて入れます。
 
 ## 気をつけること
 
