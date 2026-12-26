@@ -5,6 +5,9 @@ PHP と SQLite だけで動き、事務所のサーバーやレンタルサー�
 
 この版（第1段）は、点検までを受け持ちます。収支報告書の様式への出力は、まだありません。
 
+- デモ（架空の後援会と政党支部の見本入り）: https://proto.exbridge.jp/kseijishikin/
+- 導入版（Kurage App Store）: https://kappstore.exbridge.jp/app.php?id=70507e7a18ad2e58
+
 ## 点検すること
 
 | 区分 | 見ること |

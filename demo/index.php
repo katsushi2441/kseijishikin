@@ -86,7 +86,7 @@ footer{padding:26px 0 36px;text-align:center;font-size:13px;color:var(--mut)}foo
       <button class="btn cp" type="button" data-copy="<?= e($share . "\n" . $url . '#ref=copy-kseijishikin') ?>">紹介文とURLをコピー</button>
       <span class="ok" hidden>コピーしました</span>
     </div>
-    <div class="btns"><a class="btn" href="kseijishikin.php">デモを開く</a></div>
+    <div class="btns"><a class="btn" href="kseijishikin.php">デモを開く</a> <a class="btn ghost" href="https://kappstore.exbridge.jp/app.php?id=70507e7a18ad2e58#ref=kseijishikin-demo">導入版を見る</a></div>
     <p class="hint">架空の後援会と政党の支部の帳簿が入っています。わざと不備を入れてあるので、点検の結果をそのまま見られます。あなた専用で、2日で消えます。</p>
   </div>
   <img class="mascot" src="kseijishikin-mascot.png" width="240" height="240" alt="Kurage のマスコット">
