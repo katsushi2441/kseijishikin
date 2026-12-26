@@ -9,9 +9,10 @@
  *   ?p=            帳簿の一覧          ?p=book&b=   帳簿（集計と点検のまとめ）   ?p=check&b=  点検の結果
  *   ?p=ins&b=      収入                ?p=exs&b=    支出                         ?p=parties&b= パーティー
  *   ?p=report&b=   収支報告書の様式   ?p=cover&b=  表紙の事項                   ?p=assets&b= 資産等
+ *   ?p=receipts&b= 領収書（AI で読んで、支出と突き合わせる）
  *   ?p=import&b=   CSV の取り込み      ?p=csv&b=&t= CSV の書き出し               ?p=rules     決まりと出どころ
  *
- * 置くもの: kseijishikin.php / kseijishikin_seido.php / kseijishikin_houkoku.php / kseijishikin-mascot.png / kseijishikin_config.php
+ * 置くもの: kseijishikin.php / kseijishikin_seido.php / kseijishikin_houkoku.php / kseijishikin_ryoshu.php / kseijishikin-mascot.png / kseijishikin_config.php
  * データ : kseijishikin_data/（SQLite。初回に .htaccess で外から読めないようにする）
  * 必要  : PHP 8.1 以上・PDO SQLite・mbstring
  *
@@ -21,6 +22,7 @@ declare(strict_types=1);
 date_default_timezone_set('Asia/Tokyo');
 require __DIR__ . '/kseijishikin_seido.php';
 require __DIR__ . '/kseijishikin_houkoku.php';
+require __DIR__ . '/kseijishikin_ryoshu.php';
 define('SK_HOME', PHP_SAPI === 'cli' && !getenv('SK_WEB_TEST') ? __DIR__ : dirname((string)($_SERVER['SCRIPT_FILENAME'] ?? __FILE__)));
 if (is_file(SK_HOME . '/kseijishikin_config.php')) require SK_HOME . '/kseijishikin_config.php';
 function sk_def(string $k, $v): void { if (!defined($k)) define($k, $v); }
@@ -30,7 +32,14 @@ sk_def('SK_DATA_DIR', SK_HOME . '/kseijishikin_data');
 sk_def('SK_DEMO', false);                            // デモ（訪問者ごとに別のデータを作り、2日で消す）
 sk_def('SK_API_TOKEN', '');                          // AI（MCP）の窓口の合言葉（空なら窓口は閉じている）
 sk_def('SK_BRAND_COLOR', '#2f5f8a');
+sk_def('SK_AI_BASE', '');                            // 領収書を読む AI の送り先（OpenAI 互換。例 http://127.0.0.1:11434/v1）。空なら AI では読まない
+sk_def('SK_AI_KEY', '');                             // その合言葉（要らなければ空）
+sk_def('SK_AI_MODEL', 'gemma4:12b-it-qat');          // 画像を読めるモデル
+sk_def('SK_AI_IMG_MAX', 1600);                        // AI に送る画像の長い辺（px）。大きい画像は縮めて送る（もとのファイルは変えない）
+sk_def('SK_AI_PER_DAY', 500);                        // 1日に AI で読む枚数の上限
 const SK_NAME = 'Kurage 政治資金台帳';
+const SK_RC_MAX_BYTES = 8388608;                      // 領収書の画像1枚の大きさ（8MB）
+const SK_RC_TYPES = array('image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp');
 const SK_IMPORT_MAX = 5000;                          // 1回の取り込みの行数
 
 function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
@@ -109,6 +118,10 @@ function sk_spec(string $t, int $book = 0): array
             array('k' => 'c_kokkai_name', 'l' => '公職の候補者の氏名等', 'w' => 3), array('k' => 'c_kokkai_shoku', 'l' => '公職の種類等', 'w' => 3, 'ph' => '例：衆議院議員（現職）'),
             array('k' => 'c_kokkai_from', 'l' => '特例の適用期間（年の一部だけのとき）から', 't' => 'date', 'w' => 3), array('k' => 'c_kokkai_to', 'l' => 'まで', 't' => 'date', 'w' => 3),
         ),
+        'receipt' => array(
+            array('k' => 'r_date', 'l' => '年月日', 't' => 'date', 'w' => 3), array('k' => 'r_amount', 'l' => '金額', 't' => 'yeno', 'w' => 3), array('k' => 'r_to', 'l' => '宛名', 'w' => 3),
+            array('k' => 'r_payee', 'l' => '領収書を出した者（店・会社）', 'w' => 2), array('k' => 'r_address', 'l' => 'その住所', 'w' => 2), array('k' => 'r_purpose', 'l' => '但し書き・品名', 'w' => 1),
+        ),
         'asset' => array(
             array('k' => 'kind', 'l' => '資産等の項目', 't' => 'select', 'o' => $pick + array_map(fn($d) => $d[0] . '　' . $d[1], sk_asset_kinds()), 'req' => 1, 'w' => 1),
             array('k' => 'summary', 'l' => '摘要', 'w' => 2, 'req' => 1, 'help' => '土地・建物は所在、動産は品目、預金は「残高」、有価証券は種類、貸付金・借入金・敷金・出資は相手の名前'), array('k' => 'amount', 'l' => '金額（取得の価額・残高）', 't' => 'yen', 'req' => 1, 'w' => 3), array('k' => 'date', 'l' => '年月日（取得・設定・支払）', 't' => 'date', 'w' => 3),
@@ -157,6 +170,8 @@ function sk_db(): PDO
     $db->exec("CREATE TABLE IF NOT EXISTS parties (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, updated_at TEXT, book_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', held_on TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '')");
     sk_ensure_table($db, 'books', sk_spec('book'), ''); sk_ensure_table($db, 'books', sk_spec('cover'), ''); sk_ensure_table($db, 'parties', sk_spec('party'), 'book_id INTEGER NOT NULL');
     sk_ensure_table($db, 'assets', sk_spec('asset'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
+    sk_ensure_table($db, 'receipts', sk_spec('receipt'), "book_id INTEGER NOT NULL REFERENCES books(id), expense_id INTEGER NOT NULL DEFAULT 0, file TEXT NOT NULL DEFAULT '', mime TEXT NOT NULL DEFAULT '', sha TEXT NOT NULL DEFAULT '', size INTEGER NOT NULL DEFAULT 0, orig TEXT NOT NULL DEFAULT '', state TEXT NOT NULL DEFAULT 'new', checked TEXT NOT NULL DEFAULT '', ai_raw TEXT NOT NULL DEFAULT '', ai_err TEXT NOT NULL DEFAULT '', ai_at TEXT NOT NULL DEFAULT ''");
+    $db->exec('CREATE TABLE IF NOT EXISTS ai_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, receipt_id INTEGER NOT NULL DEFAULT 0, ok INTEGER NOT NULL DEFAULT 0, ms INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS r_b ON receipts(book_id, expense_id)');
     sk_ensure_table($db, 'incomes', sk_spec_cols('income'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
     sk_ensure_table($db, 'expenses', sk_spec_cols('expense'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
     $db->exec('CREATE INDEX IF NOT EXISTS i_b ON incomes(book_id, date); CREATE INDEX IF NOT EXISTS e_b ON expenses(book_id, date); CREATE INDEX IF NOT EXISTS p_b ON parties(book_id); CREATE INDEX IF NOT EXISTS a_b ON assets(book_id)');
@@ -191,6 +206,7 @@ function sk_ins(int $b): array { return sk_all('SELECT * FROM incomes WHERE book
 function sk_exs(int $b): array { return sk_all('SELECT * FROM expenses WHERE book_id = ? ORDER BY date, id', array($b)); }
 function sk_parties(int $b): array { return $b ? sk_all('SELECT * FROM parties WHERE book_id = ? ORDER BY held_on, id', array($b)) : array(); }
 function sk_assets(int $b): array { return sk_all('SELECT * FROM assets WHERE book_id = ? ORDER BY kind, date, id', array($b)); }
+function sk_rcs(int $b): array { return sk_all('SELECT * FROM receipts WHERE book_id = ? ORDER BY id', array($b)); }
 function sk_row(string $table, int $id, int $b): ?array { return $id ? sk_one('SELECT * FROM ' . $table . ' WHERE id = ? AND book_id = ?', array($id, $b)) : null; }
 /** その帳簿の点検の結果（同じ年のほかの団体の帳簿も読んで、団体どうしを突き合わせる）。 */
 function sk_findings(array $book): array
@@ -265,7 +281,7 @@ function sk_head(string $title): void
        . '.demo{background:#fff8e6;border:1px solid #e3b440;color:#6b4d00;border-radius:10px;padding:8px 12px;font-size:13px;margin:10px 0}.err{background:#fdeaea;border:1px solid #eab6b6;color:#8a2f2f;border-radius:10px;padding:8px 12px;font-size:14px;margin:10px 0}.ok-msg{background:#e7f5ea;border:1px solid #addcb7;color:#1c5e2c;border-radius:10px;padding:8px 12px;font-size:14px;margin:10px 0}'
        . '.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bar select{width:auto;max-width:100%}li{overflow-wrap:anywhere}'
        . '.find{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;background:#fff}.find h3{margin:0 0 2px;font-size:15px}.find ul{margin:6px 0 0;padding-left:20px}.find li{margin:4px 0}.find .src{font-size:12.5px;color:var(--mut)}'
-       . '.sheet{background:#fff;border:1px solid var(--line,#c9d3dc);border-radius:6px;padding:22px 24px;margin:14px 0;color:#000}.sheet h2{font-size:16px;margin:4px 0 8px}.sheet h2.big{text-align:center;font-size:22px;margin:18px 0}.sheet .sno{font-size:12px;margin:0}.sheet .sgrp{text-align:right;font-weight:700;margin:0 0 6px}.sheet table{width:100%;border-collapse:collapse}.sheet th,.sheet td{border:1px solid #333;padding:5px 7px;font-size:13px;vertical-align:top;background:#fff;color:#000}.sheet th{background:#eef2f6;text-align:left;font-weight:700}.sheet th{white-space:normal}.sheet th.n,.sheet td.n{text-align:right;white-space:nowrap}.sheet td.d{white-space:nowrap}.sheet.join{margin-bottom:0;border-bottom:0;border-radius:6px 6px 0 0}.sheet.join+.sheet{margin-top:0;border-top:0;border-radius:0 0 6px 6px}.sheet.join+.sheet .sno{display:none}.sheet tr.sum td{font-weight:700;background:#f6f8fa}.sheet table.kv th{width:30%}.sheet .bx{display:inline-block;margin:0 14px 2px 0}.warnlist li{margin:3px 0}'
+       . '.sheet{background:#fff;border:1px solid var(--line,#c9d3dc);border-radius:6px;padding:22px 24px;margin:14px 0;color:#000}.sheet h2{font-size:16px;margin:4px 0 8px}.sheet h2.big{text-align:center;font-size:22px;margin:18px 0}.sheet .sno{font-size:12px;margin:0}.sheet .sgrp{text-align:right;font-weight:700;margin:0 0 6px}.sheet table{width:100%;border-collapse:collapse}.sheet th,.sheet td{border:1px solid #333;padding:5px 7px;font-size:13px;vertical-align:top;background:#fff;color:#000}.sheet th{background:#eef2f6;text-align:left;font-weight:700}.sheet th{white-space:normal}.sheet th.n,.sheet td.n{text-align:right;white-space:nowrap}.sheet td.d{white-space:nowrap}.sheet.join{margin-bottom:0;border-bottom:0;border-radius:6px 6px 0 0}.sheet.join+.sheet{margin-top:0;border-top:0;border-radius:0 0 6px 6px}.sheet.join+.sheet .sno{display:none}.sheet tr.sum td{font-weight:700;background:#f6f8fa}.sheet table.kv th{width:30%}.sheet .bx{display:inline-block;margin:0 14px 2px 0}.warnlist li{margin:3px 0}.rcimg{max-width:100%;height:auto;border:1px solid var(--line);border-radius:8px;background:#fff}.rcth{width:84px;height:60px;object-fit:cover;border:1px solid var(--line);border-radius:6px;background:#fff;display:block}'
        . '.printhead{display:none}[hidden]{display:none!important}footer{text-align:center;font-size:12px;color:var(--mut);padding:14px 0 calc(26px + env(safe-area-inset-bottom))}footer a{color:var(--mut)}'
        . '@media(max-width:760px){.grid2{grid-template-columns:minmax(0,1fr)}.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.w2,.w3{grid-column:span 6}nav.tabs{margin-left:0;width:100%}.scroll-x>table{min-width:680px}}'
        . '@media print{header.top,.noprint,footer,.demo{display:none!important}.sheet{border:0;border-radius:0;padding:0;margin:0;break-after:page}.sheet:last-of-type,.sheet.join{break-after:auto}.sheet.join{margin-bottom:14pt}.sheet .scroll-x{overflow:visible}.sheet table{min-width:0!important;width:calc(100% - 1px)}.sheet th,.sheet td{font-size:9.5pt}.printhead{display:block}body{background:#fff;font-size:10.5pt}.card,.find{border:0;padding:0;margin:0 0 10px}.find{break-inside:avoid}.wrap{max-width:none;padding:0}th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.scroll-x{overflow:visible}a{color:#000;text-decoration:none}}'
@@ -276,7 +292,7 @@ function sk_top(string $on = '', ?array $book = null): void
     echo '<header class="top"><div class="wrap"><a class="brand" href="' . h(sk_u()) . '"><img src="kseijishikin-mascot.png" width="32" height="36" alt="Kurage"><span>' . SK_NAME . '<small>' . h(SK_OFFICE_NAME) . '</small></span></a>';
     if ($on !== 'login') {
         echo '<nav class="tabs"><a class="' . ($on === '' ? 'on' : '') . '" href="' . h(sk_u()) . '">帳簿の一覧</a>';
-        if ($book) foreach (array('book' => '集計', 'check' => '点検', 'ins' => '収入', 'exs' => '支出', 'parties' => 'パーティー', 'assets' => '資産等', 'report' => '収支報告書', 'import' => '取り込み') as $p => $t) echo '<a class="' . ($p === $on ? 'on' : '') . '" href="' . h(sk_u($p, array('b' => $book['id']))) . '">' . h($t) . '</a>';
+        if ($book) foreach (array('book' => '集計', 'check' => '点検', 'ins' => '収入', 'exs' => '支出', 'receipts' => '領収書', 'parties' => 'パーティー', 'assets' => '資産等', 'report' => '収支報告書', 'import' => '取り込み') as $p => $t) echo '<a class="' . ($p === $on ? 'on' : '') . '" href="' . h(sk_u($p, array('b' => $book['id']))) . '">' . h($t) . '</a>';
         echo '</nav>';
     }
     echo '</div></header><div class="wrap">';
@@ -358,7 +374,7 @@ if (PHP_SAPI !== 'cli' || getenv('SK_WEB_TEST')) {
     if (sk_post() && !$_POST && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) { sk_404('送ったファイルが大きすぎて、受け取れませんでした。行を分けて、もう一度送ってください（何も保存されていません）', 413); exit; }
     if (sk_post() && !sk_csrf_ok()) { sk_404('画面が古くなっています。前の画面を開き直して、もう一度送ってください', 400); exit; }
     $free = array('' => 'home', 'book_edit' => 'book_edit', 'rules' => 'rules');   // 帳簿を選ばずに開ける画面
-    $need = array('book' => 'book', 'check' => 'check', 'ins' => 'ins', 'in_edit' => 'in_edit', 'exs' => 'exs', 'ex_edit' => 'ex_edit', 'parties' => 'parties', 'party_edit' => 'party_edit', 'import' => 'import', 'csv' => 'csv', 'report' => 'report', 'cover' => 'cover', 'assets' => 'assets', 'asset_edit' => 'asset_edit');
+    $need = array('book' => 'book', 'check' => 'check', 'ins' => 'ins', 'in_edit' => 'in_edit', 'exs' => 'exs', 'ex_edit' => 'ex_edit', 'parties' => 'parties', 'party_edit' => 'party_edit', 'import' => 'import', 'csv' => 'csv', 'report' => 'report', 'cover' => 'cover', 'assets' => 'assets', 'asset_edit' => 'asset_edit', 'receipts' => 'receipts', 'rc_edit' => 'rc_edit', 'rc_file' => 'rc_file');
     if (isset($free[$p])) ('sk_page_' . $free[$p])($id);
     elseif (isset($need[$p])) { $book = sk_book($b); if (!$book) sk_404('帳簿が見つかりません'); else ('sk_page_' . $need[$p])($book, $id); }
     else sk_404();
@@ -392,7 +408,7 @@ function sk_page_book_edit(int $id): void
     $bk = sk_book($id); $spec = sk_spec('book'); $v = $bk ?: array('year' => date('Y', strtotime('-3 months')), 'carry_in' => '0'); $err = '';
     if ($id && !$bk) { sk_404('帳簿が見つかりません'); return; }
     if (sk_post() && isset($_POST['del']) && $bk) {
-        sk_db()->beginTransaction(); foreach (array('incomes', 'expenses', 'parties', 'assets') as $t) sk_exec('DELETE FROM ' . $t . ' WHERE book_id = ?', array($id)); sk_exec('DELETE FROM books WHERE id = ?', array($id)); sk_db()->commit();
+        sk_db()->beginTransaction(); foreach (sk_rcs($id) as $r) sk_rc_unlink($r); foreach (array('incomes', 'expenses', 'parties', 'assets', 'receipts') as $t) sk_exec('DELETE FROM ' . $t . ' WHERE book_id = ?', array($id)); sk_exec('DELETE FROM books WHERE id = ?', array($id)); sk_db()->commit();
         sk_flash('「' . $bk['org_name'] . '」' . $bk['year'] . '年分の帳簿を消しました。'); sk_go(sk_u()); return;
     }
     if (sk_post()) {
@@ -481,14 +497,14 @@ function sk_row_form(array $bk, int $id, string $table, string $specName, string
     $back = ($_GET['back'] ?? '') === 'check' ? 'check' : $list;
     if (sk_post() && isset($_POST['del']) && $row) {
         if ($table === 'parties' && sk_one('SELECT id FROM incomes WHERE book_id = ? AND party_id = ?', array($b, $id))) $err = 'このパーティーの対価の行が収入に入っています。先に、その行を直すか消してください。';
-        else { sk_exec('DELETE FROM ' . $table . ' WHERE id = ? AND book_id = ?', array($id, $b)); sk_flash('消しました。'); sk_go(sk_u($back, array('b' => $b))); return; }
+        else { if ($table === 'expenses') sk_exec('UPDATE receipts SET expense_id = 0 WHERE book_id = ? AND expense_id = ?', array($b, $id)); sk_exec('DELETE FROM ' . $table . ' WHERE id = ? AND book_id = ?', array($id, $b)); sk_flash('消しました。'); sk_go(sk_u($back, array('b' => $b))); return; }
     } elseif (sk_post()) {
         [$v, $err] = sk_read($spec, $_POST);
         if ($err === '' && $check) $err = $check($v, $bk);
         if ($err === '') { if ($row) sk_update($table, $id, $v); else sk_insert($table, $v + array('book_id' => $b)); sk_flash('保存しました。'); sk_go(sk_u($back, array('b' => $b))); return; }
     }
     sk_head($title . '｜' . SK_NAME); sk_top($list, $bk);
-    echo '<div class="card"><h1>' . h($title . ($row ? 'を直す' : 'を足す')) . '</h1>' . sk_msgs('', $err) . '<form method="post">' . sk_csrf() . sk_fields($spec, $v) . '<p style="margin-top:14px" class="bar"><button class="btn" name="save" value="1">保存する</button>' . sk_a('やめる', $back, array('b' => $b), 'btn gray sm') . '</p></form>'
+    echo '<div class="card"><h1>' . h($title . ($row ? 'を直す' : 'を足す')) . '</h1>' . sk_msgs(sk_flash(), $err) . '<form method="post">' . sk_csrf() . sk_fields($spec, $v) . '<p style="margin-top:14px" class="bar"><button class="btn" name="save" value="1">保存する</button>' . sk_a('やめる', $back, array('b' => $b), 'btn gray sm') . '</p></form>'
        . ($row ? '<form method="post" onsubmit="return confirm(\'消します。元に戻せません。よろしいですか？\')">' . sk_csrf() . '<button class="btn gray sm" name="del" value="1">この行を消す</button></form>' : '') . '</div>';
     sk_foot();
 }
@@ -580,6 +596,132 @@ function sk_page_report(array $bk): void
     // その20
     echo '<section class="sheet"><p class="sno">第14号様式（第8条関係）　（その20）</p><h2 class="big">宣 誓 書</h2><p>添付書類（別添のとおり）</p><ol><li>領収書等の写し</li><li>監査意見書（政党及び政治資金団体に限る。）</li><li>政治資金監査報告書（国会議員関係政治団体に限る。）</li><li>確認書（国会議員関係政治団体に限る。）</li></ol>'
        . '<p style="margin-top:18px">この報告書は、政治資金規正法に従つて作成したものであつて、真実に相違ありません。</p><p style="margin-top:18px">令和　　年　　月　　日</p><p style="margin-top:14px">政治団体の名称　　' . h($R['name']) . '</p><p>会計責任者の氏名　' . h($c['kaikei']) . '</p></section>';
+    sk_foot();
+}
+/* ================= 領収書（AI で読んで、支出と突き合わせる） ================= */
+function sk_rc_dir(int $b): string { $d = sk_dir() . '/receipts/' . $b; if (!is_dir($d)) mkdir($d, 0700, true); return $d; }
+function sk_rc_path(array $r): string { return sk_dir() . '/receipts/' . (int)$r['book_id'] . '/' . basename((string)$r['file']); }
+function sk_rc_unlink(array $r): void { if ((string)$r['file'] !== '') @unlink(sk_rc_path($r)); }
+/** 画像のファイルを1枚しまう。戻り値は [id, エラー]。中身を見て、画像でなければ受け取らない。 */
+function sk_rc_store(int $b, string $tmp, string $orig): array
+{
+    $size = (int)@filesize($tmp); if ($size <= 0) return array(0, '空のファイルです。'); if ($size > SK_RC_MAX_BYTES) return array(0, '大きすぎます（1枚 8MB まで）。');
+    $info = @getimagesize($tmp); $mime = is_array($info) ? (string)($info['mime'] ?? '') : '';
+    if (!isset(SK_RC_TYPES[$mime])) return array(0, '画像（JPEG・PNG・WebP）ではありません。PDF は、画像にしてから入れてください。');
+    $name = bin2hex(random_bytes(12)) . '.' . SK_RC_TYPES[$mime]; $sha = (string)hash_file('sha256', $tmp);
+    if (!@copy($tmp, sk_rc_dir($b) . '/' . $name)) return array(0, '保存できませんでした（データの置き場に書けません）。');
+    @chmod(sk_rc_dir($b) . '/' . $name, 0600);
+    return array(sk_insert('receipts', array('book_id' => $b, 'file' => $name, 'mime' => $mime, 'sha' => $sha, 'size' => $size, 'orig' => mb_substr(basename($orig), 0, 120))), '');
+}
+/** AI に送る画像。大きいものは、GD があれば長い辺 1,600px に縮める（もとのファイルは変えない）。 */
+function sk_rc_image_b64(string $path, string $mime): array
+{
+    $raw = (string)@file_get_contents($path); if ($raw === '') return array('', '');
+    if (function_exists('imagecreatefromstring') && ($im = @imagecreatefromstring($raw))) {
+        $w = imagesx($im); $h = imagesy($im); $k = (int)SK_AI_IMG_MAX / max($w, $h);
+        if ($k < 1) { $n = imagescale($im, (int)round($w * $k), (int)round($h * $k)); if ($n) $im = $n; }
+        if ($k < 1 || $mime === 'image/webp') { ob_start(); imagejpeg($im, null, (int)SK_AI_IMG_MAX < 1200 ? 68 : 85); $raw = (string)ob_get_clean(); $mime = 'image/jpeg'; }
+    }
+    return array(base64_encode($raw), $mime);
+}
+function sk_ai_on(): bool { return (string)SK_AI_BASE !== '' && function_exists('curl_init'); }
+function sk_ai_left(): int { $n = (int)sk_db()->query("SELECT COUNT(*) FROM ai_log WHERE at >= '" . date('Y-m-d') . "'")->fetchColumn(); return max(0, (SK_DEMO ? 20 : (int)SK_AI_PER_DAY) - $n); }
+/** 領収書1枚を AI で読んで、読み取りを保存する。帳簿の行は変えない。戻り値はエラー（無ければ空）。 */
+function sk_rc_read(array $r): string
+{
+    if (!sk_ai_on()) return 'AI の送り先（SK_AI_BASE）が設定されていません。';
+    if (sk_ai_left() <= 0) return '今日 AI で読める枚数を使い切りました。';
+    [$b64, $mime] = sk_rc_image_b64(sk_rc_path($r), (string)$r['mime']); if ($b64 === '') return '画像のファイルが見つかりません。';
+    $body = array('model' => SK_AI_MODEL, 'temperature' => 0, 'max_tokens' => 500, 'stream' => false, 'reasoning_effort' => 'none',
+        'messages' => array(array('role' => 'user', 'content' => array(array('type' => 'text', 'text' => sk_rc_prompt()), array('type' => 'image_url', 'image_url' => array('url' => 'data:' . $mime . ';base64,' . $b64))))));
+    $hd = array('Content-Type: application/json'); if ((string)SK_AI_KEY !== '') $hd[] = 'Authorization: Bearer ' . SK_AI_KEY;
+    $ch = curl_init(rtrim((string)SK_AI_BASE, '/') . '/chat/completions'); $t0 = microtime(true);
+    curl_setopt_array($ch, array(CURLOPT_POST => true, CURLOPT_POSTFIELDS => json_encode($body), CURLOPT_HTTPHEADER => $hd, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 120));
+    $res = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $cerr = curl_error($ch); curl_close($ch);
+    $txt = ''; $err = '';
+    if ($res === false) $err = 'AI につながりませんでした（' . $cerr . '）。';
+    elseif ($code === 413) $err = '画像が大きすぎて、AI に送れませんでした。小さく撮り直すか、手で入れてください。';
+    elseif ($code === 429) $err = 'AI が混んでいます。少し待って、もう一度押してください。';
+    elseif ($code !== 200 || !is_array($j = json_decode((string)$res, true))) $err = 'AI がエラーを返しました（HTTP ' . $code . '）。';
+    else { $txt = (string)($j['choices'][0]['message']['content'] ?? ''); if ($txt === '') $err = 'AI の答えが空でした。'; }
+    $v = array(); if ($err === '') [$v, $err] = sk_rc_parse($txt);
+    sk_exec('INSERT INTO ai_log (at, receipt_id, ok, ms) VALUES (?,?,?,?)', array(sk_now(), (int)$r['id'], $err === '' ? 1 : 0, (int)round((microtime(true) - $t0) * 1000)));
+    sk_update('receipts', (int)$r['id'], $v + array('state' => $err === '' ? 'read' : 'failed', 'checked' => '', 'ai_raw' => mb_substr($txt, 0, 2000), 'ai_err' => $err, 'ai_at' => sk_now()));
+    return $err;
+}
+function sk_rc_findings(array $bk): array { $b = (int)$bk['id']; return sk_rc_review($bk, sk_exs($b), sk_rcs($b)); }
+function sk_rc_state(array $r): string { return (string)$r['checked'] === '1' ? sk_tag('ok', '確かめた') : ((string)$r['state'] === 'read' ? sk_tag('chk', 'AI が読んだ') : ((string)$r['state'] === 'failed' ? sk_tag('fix', '読めなかった') : sk_tag('gray', 'まだ読んでいない'))); }
+function sk_page_rc_file(array $bk, int $id): void
+{
+    $r = sk_row('receipts', $id, (int)$bk['id']); $f = $r ? sk_rc_path($r) : '';
+    if (!$r || !is_file($f) || !isset(SK_RC_TYPES[(string)$r['mime']])) { sk_404('画像が見つかりません'); return; }
+    header('Content-Type: ' . $r['mime']); header('X-Content-Type-Options: nosniff'); header('Cache-Control: private, max-age=600'); header('Content-Length: ' . filesize($f)); header("Content-Security-Policy: default-src 'none'"); readfile($f);
+}
+function sk_page_receipts(array $bk): void
+{
+    $b = (int)$bk['id']; $err = ''; $msg = '';
+    if (sk_post() && isset($_POST['up'])) {
+        $fs = $_FILES['files'] ?? null; $n = 0; $errs = array(); $names = is_array($fs['tmp_name'] ?? null) ? $fs['tmp_name'] : array();
+        if (count($names) > 30) $errs[] = '1回に30枚までです。'; else foreach ($names as $i => $tmp) { if (!is_string($tmp) || $tmp === '' || !is_uploaded_file($tmp)) { if (($fs['error'][$i] ?? 4) !== 4) $errs[] = (string)($fs['name'][$i] ?? '') . '：受け取れませんでした（大きすぎるか、途中で切れました）。'; continue; }
+            [$rid, $e] = sk_rc_store($b, $tmp, (string)($fs['name'][$i] ?? '')); if ($e !== '') $errs[] = (string)($fs['name'][$i] ?? '') . '：' . $e; else $n++; }
+        if ($n) sk_flash($n . '枚を入れました。' . (sk_ai_on() ? '「AI で読む」を押すと、日付・金額・発行した者を読み取ります。' : ''));
+        if (!$errs) { sk_go(sk_u('receipts', array('b' => $b))); return; } $err = implode("\n", $errs);
+    } elseif (sk_post() && isset($_POST['read'])) {
+        $todo = sk_all("SELECT * FROM receipts WHERE book_id = ? AND state = 'new' ORDER BY id LIMIT 5", array($b)); $ok = 0; $ng = array();
+        foreach ($todo as $r) { $e = sk_rc_read($r); if ($e === '') $ok++; else { $ng[] = $e; if (str_contains($e, '使い切り') || str_contains($e, '混んで') || str_contains($e, 'つながりません') || str_contains($e, '設定されていません')) break; } }
+        $left = (int)sk_one("SELECT COUNT(*) c FROM receipts WHERE book_id = ? AND state = 'new'", array($b))['c'];
+        sk_flash($ok . '枚を読みました。' . ($left ? 'まだ ' . $left . ' 枚あります。もう一度押してください。' : '') . ($ng ? '（' . implode(' ', array_unique($ng)) . '）' : '')); sk_go(sk_u('receipts', array('b' => $b))); return;
+    }
+    $rcs = sk_rcs($b); $E = array(); foreach (sk_exs($b) as $e) $E[(int)$e['id']] = $e; $F = sk_rc_review($bk, array_values($E), $rcs); $c = sk_count_lv($F); $R = sk_rc_rules(); $new = count(array_filter($rcs, fn($r) => (string)$r['state'] === 'new'));
+    sk_head('領収書｜' . $bk['org_name'] . '｜' . SK_NAME); sk_top('receipts', $bk);
+    echo '<div class="card"><h1>領収書の読み取りと突き合わせ</h1>' . sk_msgs(sk_flash(), $err)
+       . '<p class="mut">領収書・レシート・振込明細書の写真を入れると、AI が日付・金額・発行した者を読み取り、帳簿の支出と比べます。AI の読み取りは、人が画像と見比べて確かめます。帳簿の行は、AI では書き換えません。' . (sk_ai_on() ? '画像は、設定した AI の送り先に送られます。' : '<b>AI の送り先が設定されていないので、読み取りは手で入れます。</b>') . '</p>'
+       . '<form method="post" enctype="multipart/form-data" class="bar">' . sk_csrf() . '<input type="file" name="files[]" accept="image/jpeg,image/png,image/webp" multiple aria-label="領収書の画像" style="max-width:100%"><button class="btn sm" name="up" value="1">画像を入れる</button></form>'
+       . ($new && sk_ai_on() ? '<form method="post" style="margin-top:10px" class="bar">' . sk_csrf() . '<button class="btn" name="read" value="1">まだ読んでいない ' . $new . ' 枚を AI で読む</button><span class="mut">1回に5枚ずつ読みます（今日はあと ' . sk_ai_left() . ' 枚）。</span></form>' : '') . '</div>';
+    echo '<div class="card"><h2>突き合わせの結果　' . sk_lv_cells($c) . '</h2>';
+    if (!$rcs) echo '<p class="mut">まだ領収書が入っていません。</p>'; elseif (!$F) echo '<p class="ok-msg">食い違いは見つかりませんでした（入れた領収書の範囲で）。</p>';
+    foreach ($F as $f) { $links = array(); foreach ($f['rc'] as $rid) $links[] = '<a href="' . h(sk_u('rc_edit', array('b' => $b, 'id' => $rid))) . '">領収書を開く</a>'; if ($f['code'] !== 'R04' && $f['code'] !== 'R09') foreach ($f['ex'] as $eid) $links[] = '<a href="' . h(sk_u('ex_edit', array('b' => $b, 'id' => $eid))) . '">支出の行を開く</a>';
+        if ($f['code'] === 'R09') $links[] = '<a href="' . h(sk_u('exs', array('b' => $b))) . '">支出を開く</a>';
+        echo '<div class="find" data-code="' . h($f['code']) . '">' . sk_tag($f['lv'], sk_lv_names()[$f['lv']]) . ' <b>' . h($R[$f['code']][0]) . '</b><ul><li>' . ($f['who'] !== '' ? '<b>' . h($f['who']) . '</b>　' : '') . h($f['text']) . ' ' . implode(' ', $links) . '</li></ul></div>'; }
+    echo '</div>';
+    $rows = array();
+    foreach ($rcs as $r) { $e = $E[(int)$r['expense_id']] ?? null;
+        $rows[] = array('<a href="' . h(sk_u('rc_edit', array('b' => $b, 'id' => $r['id']))) . '"><img class="rcth" loading="lazy" src="' . h(sk_u('rc_file', array('b' => $b, 'id' => $r['id']))) . '" alt="領収書の画像"></a>', sk_rc_state($r), h($r['r_date']), (string)$r['r_amount'] !== '' ? h(sk_yen((int)$r['r_amount'])) : '', h($r['r_payee']),
+            $e ? h($e['date'] . ' ' . $e['payee'] . ' ' . sk_yen((int)$e['amount'])) : '<span class="mut">未定</span>', sk_a('開く', 'rc_edit', array('b' => $b, 'id' => $r['id']))); }
+    echo '<div class="card"><h2>入れた領収書</h2>' . sk_table(array('画像', '状態', '年月日', '金額', '出した者', '帳簿の行', ''), $rows, 'まだありません。', array(3)) . '</div>';
+    sk_foot();
+}
+function sk_page_rc_edit(array $bk, int $id): void
+{
+    $b = (int)$bk['id']; $r = sk_row('receipts', $id, $b); if (!$r) { sk_404('行が見つかりません'); return; } $spec = sk_spec('receipt'); $v = $r; $err = ''; $here = sk_u('rc_edit', array('b' => $b, 'id' => $id));
+    if (sk_post() && isset($_POST['del'])) { sk_rc_unlink($r); sk_exec('DELETE FROM receipts WHERE id = ? AND book_id = ?', array($id, $b)); sk_flash('領収書を消しました。'); sk_go(sk_u('receipts', array('b' => $b))); return; }
+    if (sk_post() && isset($_POST['reread'])) { $e = sk_rc_read($r); sk_flash($e === '' ? 'AI で読み直しました。画像と見比べて確かめてください。' : $e); sk_go($here); return; }
+    if (sk_post() && isset($_POST['detach'])) { sk_update('receipts', $id, array('expense_id' => 0)); sk_flash('帳簿の行から外しました。'); sk_go($here); return; }
+    if (sk_post() && isset($_POST['attach'])) { $e = sk_row('expenses', is_scalar($_POST['attach']) ? (int)$_POST['attach'] : 0, $b);
+        if (!$e) $err = '支出の行が見つかりません。'; else { sk_update('receipts', $id, array('expense_id' => (int)$e['id'])); if ((string)$e['receipt'] === '') sk_update('expenses', (int)$e['id'], array('receipt' => 'ari')); sk_flash('帳簿の行に付けました。'); sk_go($here); return; } }
+    if (sk_post() && isset($_POST['mkrow'])) { $kind = is_string($_POST['kind'] ?? null) ? $_POST['kind'] : '';
+        if (!isset(sk_ex_kinds()[$kind])) $err = '支出の項目を選んでください。'; elseif ((string)$r['r_date'] === '' || (int)$r['r_amount'] <= 0) $err = '年月日と金額を入れて保存してから、行を足してください。';
+        else { $eid = sk_insert('expenses', array('book_id' => $b, 'date' => $r['r_date'], 'kind' => $kind, 'amount' => (int)$r['r_amount'], 'payee' => $r['r_payee'], 'payee_address' => $r['r_address'], 'purpose' => $r['r_purpose'], 'receipt' => 'ari', 'memo' => '領収書の読み取りから足した行'));
+            sk_update('receipts', $id, array('expense_id' => $eid)); sk_flash('支出の行を足しました。項目・目的・費目を確かめて保存してください。'); sk_go(sk_u('ex_edit', array('b' => $b, 'id' => $eid))); return; } }
+    if (sk_post() && isset($_POST['save'])) { [$v, $err] = sk_read($spec, $_POST); if ($err === '') { sk_update('receipts', $id, $v + array('checked' => !empty($_POST['checked']) ? '1' : '')); sk_flash('保存しました。'); sk_go($here); return; } $v += $r; }
+    $exs = sk_exs($b); $E = array(); foreach ($exs as $e) $E[(int)$e['id']] = $e; $cur = $E[(int)$r['expense_id']] ?? null; $taken = array(); foreach (sk_rcs($b) as $x) if ((int)$x['expense_id'] > 0 && (int)$x['id'] !== $id) $taken[(int)$x['expense_id']] = 1;
+    sk_head('領収書｜' . $bk['org_name'] . '｜' . SK_NAME); sk_top('receipts', $bk);
+    echo '<div class="grid2"><div class="card"><h2>画像</h2><a href="' . h(sk_u('rc_file', array('b' => $b, 'id' => $id))) . '" target="_blank" rel="noopener"><img class="rcimg" src="' . h(sk_u('rc_file', array('b' => $b, 'id' => $id))) . '" alt="領収書の画像"></a><p class="mut">' . h($r['orig']) . '　' . number_format((int)$r['size'] / 1024) . 'KB</p></div>'
+       . '<div class="card">' . sk_h1('読み取り', sk_rc_state($r)) . sk_msgs(sk_flash(), $err) . ((string)$r['ai_err'] !== '' ? '<div class="err">' . h($r['ai_err']) . '</div>' : '') . '<p class="mut">' . ((string)$r['ai_at'] !== '' ? 'AI が読んだ値です（' . h($r['ai_at']) . '）。' : '') . '画像と見比べて、違う所を直してから「確かめた」に印を付けます。</p>'
+       . '<form method="post">' . sk_csrf() . sk_fields($spec, $v) . '<p style="margin-top:10px"><label><input type="checkbox" name="checked" value="1"' . ((string)$r['checked'] === '1' ? ' checked' : '') . '> 画像と見比べて確かめた</label></p><p class="bar"><button class="btn" name="save" value="1">保存する</button>' . sk_a('一覧へ', 'receipts', array('b' => $b), 'btn gray sm') . '</p></form>'
+       . '<div class="bar" style="margin-top:8px">' . (sk_ai_on() ? '<form method="post">' . sk_csrf() . '<button class="btn ghost sm" name="reread" value="1">AI で読み直す</button></form>' : '') . '<form method="post" onsubmit="return confirm(\'この領収書の画像と読み取りを消します。よろしいですか？\')">' . sk_csrf() . '<button class="btn gray sm" name="del" value="1">この領収書を消す</button></form></div></div></div>';
+    echo '<div class="card"><h2>帳簿の行</h2>';
+    if ($cur) { $d = sk_rc_diff($r, $cur); echo '<p><b>' . h($cur['date'] . '　' . $cur['payee'] . '　' . sk_yen((int)$cur['amount'])) . '</b>　' . h(sk_ex_kinds()[$cur['kind']][0] ?? '') . '　' . h($cur['purpose']) . '　' . sk_a('支出の行を開く', 'ex_edit', array('b' => $b, 'id' => $cur['id'])) . '</p>';
+        if ($d) { echo '<ul>'; foreach ($d as $x) echo '<li>' . sk_tag($x[3], sk_lv_names()[$x[3]]) . ' ' . h($x[0]) . '：領収書は「' . h($x[1]) . '」、帳簿は「' . h($x[2]) . '」</li>'; echo '</ul>'; } else echo '<p class="ok-msg">読み取れた範囲で、帳簿の行と合っています。</p>';
+        echo '<form method="post">' . sk_csrf() . '<button class="btn gray sm" name="detach" value="1">この行から外す</button></form>';
+    } else {
+        $c = sk_rc_candidates($r, $exs, $taken); $rows = array();
+        foreach ($c as $x) { $e = $x['ex']; $rows[] = array(h($e['date']), h($e['payee']), h(sk_yen((int)$e['amount'])), h(sk_ex_kinds()[$e['kind']][0] ?? ''), h($x['why']), '<form method="post">' . sk_csrf() . '<button class="btn sm" name="attach" value="' . (int)$e['id'] . '">この行に付ける</button></form>'); }
+        echo sk_table(array('年月日', '支出を受けた者', '金額', '項目', '合っている所', ''), $rows, '帳簿に、金額の同じ行も、名前が同じで日付の近い行もありません。', array(2));
+        $o = '<option value="">（項目を選ぶ）</option>'; foreach (sk_ex_kinds() as $k => $d) $o .= '<option value="' . h($k) . '">' . h($d[0]) . '</option>';
+        echo '<h3 class="g">帳簿に無い支出のとき</h3><form method="post" class="bar">' . sk_csrf() . '<select name="kind" aria-label="支出の項目" style="max-width:260px">' . $o . '</select><button class="btn ghost sm" name="mkrow" value="1">この読み取りで支出の行を足す</button></form><p class="mut">足した行は、そのあと開いて、項目・目的・費目を人が確かめます。</p>';
+    }
+    echo '</div>';
     sk_foot();
 }
 function sk_csv_out(string $name) { header('Content-Type: text/csv; charset=utf-8'); header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode($name . '_' . date('Ymd') . '.csv')); $o = fopen('php://output', 'w'); fwrite($o, "\xEF\xBB\xBF"); return $o; }
@@ -691,7 +833,7 @@ function sk_api_mcp(): void
 function sk_mcp_cmd(string $cmd, array $a): array
 {
     $note = sk_disclaimer(); $bk = null;
-    if (in_array($cmd, array('summary', 'findings', 'report'), true)) { $bk = sk_book(is_scalar($a['book_id'] ?? 0) ? (int)$a['book_id'] : 0); if (!$bk) return array('_error' => 'book_id の帳簿が見つかりません（books で一覧を読めます）', '_code' => 404); }
+    if (in_array($cmd, array('summary', 'findings', 'report', 'receipts'), true)) { $bk = sk_book(is_scalar($a['book_id'] ?? 0) ? (int)$a['book_id'] : 0); if (!$bk) return array('_error' => 'book_id の帳簿が見つかりません（books で一覧を読めます）', '_code' => 404); }
     $head = fn(array $b) => array('book_id' => (int)$b['id'], 'org_name' => $b['org_name'], 'year' => (int)$b['year'], 'org_kind' => sk_org_kinds()[$b['org_kind']][0] ?? '');
     if ($cmd === 'books') { $o = array(); foreach (sk_books() as $b) $o[] = $head($b) + array('findings' => sk_count_lv(sk_findings($b))); return array('books' => $o, 'note' => $note); }
     if ($cmd === 'summary') {
@@ -707,8 +849,13 @@ function sk_mcp_cmd(string $cmd, array $a): array
         $n = array(); foreach ($R['sheets'] as $s) $n[$s['no']] = ($n[$s['no']] ?? 0) + count($s['rows']);
         return $head($bk) + array('year' => $R['year'], 'totals_sheets' => $o, 'detail_rows_by_form' => $n, 'to_fill' => $R['warn'], 'fix_findings' => sk_count_lv(sk_findings($bk))['fix'], 'not_in_output' => $R['skipped'], 'note' => '様式（施行規則 別記第14号様式）の順に並べた下書きです。名前・住所・職業の入る内訳は、ここからは出しません。' . $note);
     }
+    if ($cmd === 'receipts') {
+        $R = sk_rc_rules(); $rcs = sk_rcs((int)$bk['id']); $o = array(); foreach (sk_rc_findings($bk) as $f) $o[] = array('level' => sk_lv_names()[$f['lv']], 'code' => $f['code'], 'title' => $R[$f['code']][0], 'who' => $f['who'], 'text' => $f['text']);
+        $st = array('images' => count($rcs), 'not_read' => 0, 'read_by_ai' => 0, 'checked_by_person' => 0, 'attached_to_expense' => 0); foreach ($rcs as $r) { if ((string)$r['checked'] === '1') $st['checked_by_person']++; elseif ((string)$r['state'] === 'read') $st['read_by_ai']++; else $st['not_read']++; if ((int)$r['expense_id'] > 0) $st['attached_to_expense']++; }
+        return $head($bk) + array('receipts' => $st, 'findings' => $o, 'note' => '領収書の画像と、発行した者の住所は、ここからは出しません。AI の読み取りは、人が画像と見比べて確かめるものです。' . $note);
+    }
     if ($cmd === 'rules') { $o = array(); foreach (sk_sources() as $s) $o[] = array('title' => $s[0], 'text' => $s[1], 'source' => $s[2]); return array('rules' => $o, 'not_checked' => sk_not_checked(), 'note' => $note); }
-    return array('_error' => '知らない cmd です（books / summary / findings / report / rules）', '_code' => 400);
+    return array('_error' => '知らない cmd です（books / summary / findings / report / receipts / rules）', '_code' => 400);
 }
 
 /* ================= デモの見本 ================= */

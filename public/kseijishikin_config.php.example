@@ -5,6 +5,12 @@ define('SK_PASS', '');                                  // 合言葉。長いも
 
 // AI（MCP）の窓口。空なら窓口は閉じている（docs/02_ai_mcp.md）
 define('SK_API_TOKEN', '');
+// 領収書を読む AI（OpenAI 互換の口）。空なら AI では読まず、読み取りは手で入れる。
+// 画像はここに書いた送り先に送られる。事務所の中の Ollama なら、画像は外に出ない。
+define('SK_AI_BASE', '');                               // 例: http://127.0.0.1:11434/v1
+define('SK_AI_KEY', '');                                // 合言葉（要らなければ空）
+// define('SK_AI_MODEL', 'gemma4:12b-it-qat');          // 画像を読めるモデル
+// define('SK_AI_PER_DAY', 500);                        // 1日に AI で読む枚数の上限
 // 画面の色（初めは #2f5f8a）
 // define('SK_BRAND_COLOR', '#2f5f8a');
 // データの置き場（初めは kseijishikin.php と同じ場所の kseijishikin_data/。公開フォルダの外に置けるなら、そのほうが安全）

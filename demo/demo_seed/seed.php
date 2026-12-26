@@ -59,5 +59,14 @@ function sk_demo_seed_run(PDO $db): void
     $ins('assets', array('book_id' => $a, 'kind' => 'yokin', 'summary' => '残高', 'amount' => 1000000, 'date' => '', 'note' => '見本銀行 定期預金'));
     $up("UPDATE expenses SET jsub = 'kikanshi', sub = ? WHERE book_id = ? AND kind = 'jigyo'", array('印刷費', $b));
     foreach (array('soshiki' => '大会費', 'kifu' => '寄附金') as $k => $sub) $up("UPDATE expenses SET sub = ? WHERE book_id = ? AND kind = ?", array($sub, $b, $k));
+    // 見本の領収書（画像は demo_seed/receipts/）。2枚は読み取りと行が入っていて、3枚は「まだ読んでいない」。
+    $src = __DIR__ . '/receipts'; $dst = sk_dir() . '/receipts/' . $a; if (is_dir($src) && (is_dir($dst) || @mkdir($dst, 0700, true))) {
+        $eid = fn(string $payee, int $amt) => (int)$db->query("SELECT id FROM expenses WHERE book_id = " . (int)$a . " AND amount = " . $amt . " AND payee = " . $db->quote($payee))->fetchColumn();
+        $rc = function (string $f, array $v = array()) use ($ins, $src, $dst, $a): void { if (!is_file("$src/$f.jpg") || !@copy("$src/$f.jpg", "$dst/$f.jpg")) return;
+            $ins('receipts', $v + array('book_id' => $a, 'file' => "$f.jpg", 'mime' => 'image/jpeg', 'sha' => (string)hash_file('sha256', "$src/$f.jpg"), 'size' => (int)filesize("$src/$f.jpg"), 'orig' => "見本_$f.jpg")); };
+        $rc('hotel', array('state' => 'read', 'checked' => '1', 'expense_id' => $eid('見本ホテル', 880000), 'r_date' => '2026-10-16', 'r_amount' => '880000', 'r_payee' => '見本ホテル', 'r_address' => '見本県見本市駅前1-1', 'r_purpose' => '励ます会 会場費・飲食費として', 'r_to' => '見本太郎後援会 様'));
+        $rc('insatsu', array('state' => 'read', 'expense_id' => $eid('株式会社見本印刷', 38500), 'r_date' => '2026-09-01', 'r_amount' => '35800', 'r_payee' => '株式会社見本印刷', 'r_address' => '見本県見本市工場町9-1', 'r_purpose' => '案内状 印刷代として', 'r_to' => '見本太郎後援会 様'));
+        foreach (array('shoten', 'bungu', 'taxi') as $f) $rc($f);
+    }
     $db->commit();
 }
