@@ -23,6 +23,8 @@ CHECKS = [
     (HO, "12", "十万円以上のものに限る", "その他の収入（1件10万円以上）"),
     (HO, "12", "五万円以上のものに限る", "支出の明細（1件5万円以上）"),
     (HO, "12", "翌年への繰越しの金額", "翌年への繰越し"),
+    (KISOKU, "8", "別記第十四号様式", "収支報告書の様式（第14号様式）"),
+    (KISOKU, "7", "機関紙誌の発行その他の事業費、調査研究費、寄附・交付金及びその他の経費", "支出の項目"),
     (HO, "12", "領収書等の写し", "領収書等の写しの提出"),
     (HO, "12", "借入金については、借入先及び当該借入先ごとの金額", "借入金"),
     (HO, "9", "その名称、主たる事務所の所在地及び代表者の氏名", "団体の寄附者の記載"),
@@ -66,6 +68,24 @@ for k, v in want.items():
 for what, got, w in (("その他：5万円以上・経常経費以外", (L["o"]["detail_min"], L["o"]["detail_over"], L["o"]["detail_all_but_jinken"], L["o"]["receipt_all"]), (50000, False, False, False)), ("資金管理団体：5万円以上・人件費以外", (L["a"]["detail_min"], L["a"]["detail_over"], L["a"]["detail_all_but_jinken"], L["a"]["receipt_all"]), (50000, False, True, False)), ("国会議員関係：1万円超・人件費以外・全部の領収書等", (L["k"]["detail_min"], L["k"]["detail_over"], L["k"]["detail_all_but_jinken"], L["k"]["receipt_all"]), (10000, True, True, True))):
     n += 1
     if tuple(got) != w: bad.append(what); print("  NG ", what, got)
+# 収支報告書の様式（別記第14号様式）：様式の PDF を取り、並べ方に使っている記載要領の言葉があるかを見る（pdftotext が要る）
+import shutil, urllib.request  # noqa: E402
+rev = roots[KISOKU][0]["revision_info"]["law_revision_id"]; src = None
+for st in roots[KISOKU][1].iter("AppdxStyle"):
+    if "第１４号様式" in txt(st): src = st.find(".//Fig").get("src")
+n += 1
+if not src: bad.append("様式の図"); print("  NG  施行規則に第14号様式の図が無い")
+elif not shutil.which("pdftotext"): print("  （pdftotext が無いので、様式の記載要領は確かめていません）")
+else:
+    pdf = EG / "form14.pdf"
+    if "--cache" not in sys.argv or not pdf.exists(): pdf.write_bytes(urllib.request.urlopen(urllib.request.Request(f"https://laws.e-gov.go.jp/api/2/attachment/{rev}?src={src}", headers={"User-Agent": "kseijishikin-verify/1.0"}), timeout=120).read())
+    form = "".join(subprocess.run(["pdftotext", "-layout", str(pdf), "-"], capture_output=True, text=True, check=True).stdout.split())
+    for word, what in (("(その20)", "様式は その20 まで"), ("その金額の合計額が、年間5万円を超えるものについては、その寄附をした者ごとに", "その7：年間5万円超"), ("が10万円以上のものについて、その基因となつた事実", "その6：1件10万円以上"), ("なお、1件当りの金額が10万円未満のものにあつては、一括", "その6：10万円未満はまとめる"),
+                       ("その金額の合計額が20万円を超えるものについては、政治資金パーティーごとに", "その11：20万円超（2026年の版）"), ("対価に係る収入の金額が千万円以上であ", "その10：特定パーティー"), ("国会議員関係政治団体に関する特例規定が適用されていた期間に行つた支出にあつては1万円を超える支出について", "その14・その15：国会議員関係政治団体は1万円超"),
+                       ("資金管理団体として指定されていた期間に行つた支出にあつては5万円以上の支出について", "その14：資金管理団体は5万円以上"), ("国会議員関係政治団体に関する特例規定が適用されていなかつた期間に行つた支出にあつては5万円以上の支出について", "その15：ほかは5万円以上"), ("「特甲野太郎」というように記載", "その7：特定寄附は「特」"), ("「備考」欄に「遺贈」", "その7：遺贈"), ("「上場・外資50％超」", "その7：上場・外資50％超"),
+                       ("同一の日に同一の場所で受けた寄附ごとに", "その9：政党匿名寄附"), ("本部又は支部から供与された交付金に係る収入は、寄附には該当しないため", "交付金は寄附に入れない"), ("「組織活動費(大会費)」というように小分類した費目まで記載", "その15：費目まで書く"), ("これらの項目ごとにその額を「備考」欄に併せて記載", "その13：交付金は備考に"), ("預金(普通預金及び当座預金を除く。", "その17：預金は普通・当座を除く"), ("それぞれ別葉とすること", "区分ごとに別葉")):
+        n += 1
+        if word not in form: bad.append(what); print("  NG  様式の記載要領に「" + word + "」が無い（" + what + "）")
 print("版:", ", ".join(roots[k][0]["revision_info"]["law_revision_id"] for k in roots))
 print(("\n%d 件 NG / " % len(bad) if bad else "\nすべて通過 ") + "%d 件" % n)
 sys.exit(1 if bad else 0)

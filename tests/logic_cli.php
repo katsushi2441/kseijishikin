@@ -94,6 +94,43 @@ $f = sk_check(bk(), array(in('kifu_kojin', 60000, '甲', $no), in('kifu_kojin', 
 t('不備の無い帳簿は0件', sk_check(bk('kokkai', array('carry_in' => 100, 'prev_carry_out' => '100', 'cash_end' => '0', 'bank_end' => '70200')), array(in('kifu_kojin', 60000, '甲'), in('kaihi', 30000)), array(ex('soshiki', 19900)), array()), array());
 foreach (sk_rule_list() as $code => $r) t('点検の一覧の区分 ' . $code, in_array($r[1], array('fix', 'chk'), true) && $r[2] !== '', true);
 
+echo "■ 収支報告書の様式（第14号様式）\n";
+function rp(array $b, array $ins = array(), array $exs = array(), array $ps = array(), array $as = array()): array { return sk_report($b, $ins, $exs, $ps, $as); }
+/** 様式の番号と区分の言葉で、1枚を取る。 */
+function sh(array $R, string $no, string $grp = ''): ?array { foreach ($R['sheets'] as $s) if ($s['no'] === $no && ($grp === '' || str_contains($s['group'] . $s['title'], $grp))) return $s; return null; }
+function foot(array $s, string $label) { foreach ($s['foot'] as $f) if ($f[0] === $label) return $f[1]; return null; }
+t('和暦', array(sk_wareki('2026-04-01'), sk_wareki('2026'), sk_wareki('2019-05-01'), sk_wareki('2019-04-30'), sk_wareki('x')), array('令和8年4月1日', '令和8年', '令和元年5月1日', '平成31年4月30日', 'x'));
+$R = rp(bk('other', array('carry_in' => 1000)), array(in('kifu_kojin', 50000, '甲'), in('kifu_kojin', 50001, '乙'), in('kifu_kojin', 30000, '丙'), in('kifu_kojin', 30000, '丙 '), in('kifu_kojin', 900000, ''), in('kifu_kojin', 70000, '丁', array('special' => 'self')), in('kifu_kojin', 80000, '戊', array('special' => 'izou')), in('kifu_hojin', 60000, '己社', array('special' => 'jojo')), in('kifu_seiji', 60000, '庚会', array('special' => 'kokkai'))));
+$s = sh($R, 'その7', '個人から'); t('その7：5万円ちょうどは並べず、超えると並べる', array_column($s['rows'], 0), array('乙', '丙', '丙 ', '特　丁', '戊')); t('その7：その他の寄附（5万円以下と名前の無いもの）', foot($s, 'その他の寄附'), 950000); t('その7：合計', foot($s, '合計'), 1210001);
+t('その7：遺贈の備考', $s['rows'][4][5], '遺贈'); t('その7：上場・外資50％超', sh($R, 'その7', '法人その他')['rows'][0][5], '上場・外資50％超'); t('その7：国会議員関係政治団体からの寄附', sh($R, 'その7', '政治団体から')['rows'][0][5], '国会議員関係政治団体');
+t('その7：受けた側が国会議員関係政治団体なら書かない', sh(rp(bk('kokkai'), array(in('kifu_seiji', 60000, '庚会', array('special' => 'kokkai')))), 'その7', '政治団体から')['rows'][0][5], '');
+$s = sh($R, 'その2', '(2) 寄附'); t('その2：寄附の総額', array($s['rows'][0][1], $s['rows'][1][1], $s['rows'][2][1], $s['rows'][3][1], $s['rows'][4][1], $s['rows'][7][1]), array(1210001, 70000, 60000, 60000, 1330001, 1330001));
+$s = sh($R, 'その2', '総括表'); t('その2：総括表', array_column($s['rows'], 1), array(1331001, 1000, 1330001, 0, 1331001)); t('その14 は、その他の政治団体では作らない', sh($R, 'その14'), null); has('その14 を書かない断り', implode('', $R['skipped']), 'その14');
+$R = rp(bk('party'), array(in('kifu_kojin', 1000, '', array('special' => 'gaito', 'summary' => '見本駅前', 'date' => '2026-06-01')), in('kifu_kojin', 500, '', array('special' => 'gaito', 'summary' => '見本駅前', 'date' => '2026-06-01')), in('kifu_kojin', 700, '', array('special' => 'gaito', 'summary' => '', 'date' => '2026-06-02')), in('kaihi', 5000, '', array())));
+$s = sh($R, 'その9'); t('その9：同じ日・同じ場所でまとめる', array(count($s['rows']), $s['rows'][0][1], foot($s, '合計')), array(2, 1500, 2200)); t('その2：政党匿名寄附は寄附の小計に入れない', array(sh($R, 'その2', '(2) 寄附')['rows'][4][1], sh($R, 'その2', '(2) 寄附')['rows'][6][1]), array(0, 2200));
+has('匿名の寄附の場所が無いと知らせる', implode('', $R['warn']), '受けた場所'); has('員数が無いと知らせる', implode('', $R['warn']), '員数'); t('その9 は政党・政治資金団体だけ', sh(rp(bk('other')), 'その9'), null);
+t('員数を入れると出る', sh(rp(bk('other', array('kaihi_count' => '12')), array(in('kaihi', 5000))), 'その2', '党費')['rows'][1][1], 12);
+$R = rp(bk('other'), array(in('sonota', 100000, '', array('summary' => '見本銀行預金利子')), in('sonota', 99999), in('kariire', 300000, '見本銀行（見本支店）'), in('kariire', 200000, '見本銀行（見本支店）'), in('jigyo', 4000, '', array('summary' => '会報')), in('jigyo', 6000, '', array('summary' => '会報')), in('kofukin', 70000, '見本党本部')));
+$s = sh($R, 'その6'); t('その6：10万円以上を並べ、未満はまとめる', array(count($s['rows']), $s['rows'][0][0], foot($s, '1件10万円未満のもの'), foot($s, '合計')), array(1, '見本銀行預金利子', 99999, 199999));
+t('その4：借入先ごと', sh($R, 'その4')['rows'], array(array('見本銀行（見本支店）', 500000, ''))); t('その3：事業の種類ごと', sh($R, 'その3')['rows'], array(array('会報', 10000, ''))); t('その5：交付金', array(sh($R, 'その5')['rows'][0][0], foot(sh($R, 'その5'), '合計')), array('見本党本部', 70000));
+$P = array(array('id' => 1, 'name' => '甲の会', 'held_on' => '2026-10-01', 'place' => '見本ホール', 'payers' => '', 'joint' => ''), array('id' => 2, 'name' => '乙の会', 'held_on' => '2027-01-01', 'place' => '見本ホール', 'payers' => '600', 'joint' => '見本の会'));
+$R = rp(bk('other'), array(in('party', 200000, '甲', array('party_id' => 1, 'ptype' => 'kojin')), in('party', 200001, '乙社', array('party_id' => 1, 'ptype' => 'hojin')), in('party', 150000, '丙', array('party_id' => 1)), in('party', 60000, '丙', array('party_id' => 1)), in('party', 50000, '丁', array('party_id' => 2, 'ptype' => 'kojin')), in('party', 50001, '戊', array('party_id' => 2, 'ptype' => 'kojin')), in('party', 10000000, '己社', array('party_id' => 2, 'ptype' => 'hojin'))), array(), $P);
+t('その11：2026年開催は20万円超', array(sh($R, 'その11', '甲の会　／　対価の支払をした者の区分：法人')['rows'][0][0], sh($R, 'その11', '甲の会　／　対価の支払をした者の区分：個人'), count(sh($R, 'その11', '甲の会　／　対価の支払をした者の区分：（区分が')['rows'])), array('乙社', null, 2));
+t('その11：2027年開催は5万円超', array_column(sh($R, 'その11', '乙の会　／　対価の支払をした者の区分：個人')['rows'], 0), array('戊')); has('区分が無いと知らせる', implode('', $R['warn']), '区分（個人・法人その他の団体・政治団体）が入っていない行が 2 行');
+$s = sh($R, 'その10'); t('その10：1,000万円以上のパーティーだけ', $s['rows'], array(array('乙の会', 10100001, 600, '令和9年1月1日', '見本ホール', '見本の会と共同で開催'))); t('その3：パーティーごと', array_column(sh($R, 'その3')['rows'], 1), array(610001, 10100001));
+has('特定パーティーの人数が無いと知らせる', implode('', rp(bk('other'), array(in('party', 10000000, '己社', array('party_id' => 1, 'ptype' => 'hojin'))), array(), $P)['warn']), '対価の支払をした者の数');
+$E = array(ex('jinken', 300000), ex('jimusho', 50000), ex('jimusho', 49999), ex('kounetsu', 10001), ex('kounetsu', 10000), ex('soshiki', 50000, array('sub' => '大会費')), ex('soshiki', 49999, array('sub' => '大会費')), ex('soshiki', 10001, array('sub' => '行事費')), ex('jigyo', 70000, array('jsub' => 'senden', 'sub' => '広告料')), ex('jigyo', 20000), ex('kifu', 90000, array('sub' => '支部交付金', 'kofu' => '1', 'payee' => '見本支部')));
+$R = rp(bk('other'), array(), $E); $s = sh($R, 'その15', '組織活動費（大会費）'); t('その15：その他の政治団体は5万円以上', array(count($s['rows']), foot($s, 'その他の支出'), foot($s, '合計')), array(1, 49999, 99999)); t('その15：5万円未満だけの費目は行なし', array(count(sh($R, 'その15', '行事費')['rows']), foot(sh($R, 'その15', '行事費'), 'その他の支出')), array(0, 10001));
+$g = array(); foreach ($R['sheets'] as $x) if ($x['no'] === 'その15') $g[] = $x['group']; t('その15：様式の項目の順', $g, array('項目別区分：組織活動費（大会費）', '項目別区分：組織活動費（行事費）', '項目別区分：宣伝事業費（広告料）', '項目別区分：その他の事業費', '項目別区分：寄附・交付金（支部交付金）'));
+$s = sh($R, 'その13'); $m = array(); foreach ($s['rows'] as $x) $m[preg_replace('/^[\s\x{3000}]+/u', '', $x[0])] = array($x[1], $x[2]); t('その13：総括表', array($m['(1) 人件費'][0], $m['(4) 事務所費'][0], $m['(3) 機関紙誌の発行その他の事業費'][0], $m['イ 宣伝事業費'][0], $m['エ その他の事業費'][0], $m['(5) 寄附・交付金'], $m['合計'][0]), array(300000, 99999, 90000, 70000, 20000, array(90000, '本部又は支部に対して供与した交付金 90,000円'), 710000));
+t('その16：本部・支部への交付金', array(sh($R, 'その16')['rows'][0][0], sh($R, 'その16')['rows'][0][3], foot(sh($R, 'その16'), '合計')), array('寄附・交付金', '見本支部', 90000)); has('事業費の区分が無いと知らせる', implode('', $R['warn']), '区分（機関紙誌の発行・宣伝');
+$R = rp(bk('kokkai'), array(), $E); t('その14：国会議員関係政治団体は1万円超', array(count(sh($R, 'その14', '光熱水費')['rows']), foot(sh($R, 'その14', '光熱水費'), 'その他の支出'), count(sh($R, 'その14', '事務所費')['rows'])), array(1, 10000, 2)); t('その14：人件費は作らない', sh($R, 'その14', '項目別区分：人件費'), null); t('その15：国会議員関係政治団体は1万円超', count(sh($R, 'その15', '大会費')['rows']), 2);
+$R = rp(bk('kanri'), array(), $E); t('その14：資金管理団体は5万円以上', array(count(sh($R, 'その14', '事務所費')['rows']), foot(sh($R, 'その14', '事務所費'), 'その他の支出'), count(sh($R, 'その14', '光熱水費')['rows'])), array(1, 49999, 0));
+$R = rp(bk('other'), array(), array(), array(), array(array('kind' => 'tochi', 'summary' => '見本市1-1', 'amount' => 5000000, 'date' => '2020-04-01', 'note' => '100m2'), array('kind' => 'kariire', 'summary' => '見本銀行（見本支店）', 'amount' => 2000000, 'date' => '', 'note' => '')));
+t('その17：有無', array_column(sh($R, 'その17')['rows'], 1), array('有', '無', '無', '無', '無', '無', '無', '無', '無', '無', '無', '有')); t('その18：項目ごと', array(sh($R, 'その18', '土地')['rows'], sh($R, 'その18', '借入金')['rows'][0][1]), array(array(array('見本市1-1', 5000000, '令和2年4月1日', '100m2')), 2000000));
+has('表紙が空だと知らせる', implode('', $R['warn']), '代表者の氏名'); t('表紙を埋めると知らせない', rp(bk('other', array('office' => 'a', 'rep' => 'b', 'kaikei' => 'c', 'c_kubun' => 'other', 'c_area' => 'pref', 'c_kanri' => 'nashi')))['warn'], array()); has('国会議員関係の区分が無いと知らせる', implode('', rp(bk('kokkai'))['warn']), '国会議員関係政治団体の区分');
+t('何も無い帳簿でも、様式は全部そろう', array_values(array_unique(array_column(rp(bk('other'))['sheets'], 'no'))), array('その2', 'その3', 'その4', 'その5', 'その6', 'その7', 'その10', 'その11', 'その13', 'その15', 'その16', 'その17'));
+
 echo "■ 画面と同じ道すじ（DB・取り込み・書き出し・AI の窓口）\n";
 $id = sk_insert('books', array('org_name' => '試験太郎後援会', 'org_kind' => 'kokkai', 'year' => '2026', 'carry_in' => 0, 'prev_carry_out' => '', 'cash_end' => '', 'bank_end' => '', 'note' => '')); $B = sk_book($id);
 $pid = sk_insert('parties', array('book_id' => $id, 'name' => '励ます会', 'held_on' => '2026-10-15', 'place' => '見本ホテル'));
@@ -109,14 +146,22 @@ $m = sk_mcp_cmd('books', array()); t('窓口：帳簿の一覧', array($m['books
 $m = sk_mcp_cmd('summary', array('book_id' => $id)); t('窓口：集計', array($m['income_year'], $m['expense_total'], $m['carry_out']), array(80000, 118500, -38500 + 0));
 $m = sk_mcp_cmd('findings', array('book_id' => $id)); $j = json_encode($m, JSON_UNESCAPED_UNICODE); has('窓口：点検の中身', $j, 'K01'); has('窓口は住所を出さない', $j, '見本市1-1', false); has('窓口は断りを付ける', $j, '監査');
 t('窓口：無い帳簿', sk_mcp_cmd('findings', array('book_id' => 999))['_code'], 404); t('窓口：知らない cmd', sk_mcp_cmd('delete', array())['_code'], 400); t('窓口：書き込む cmd は無い', sk_mcp_cmd('import', array())['_code'], 400);
+sk_update('books', $id, array('rep' => '試験 太郎', 'kaihi_count' => '3')); sk_insert('assets', array('book_id' => $id, 'kind' => 'yokin', 'summary' => '残高', 'amount' => 500000, 'date' => '', 'note' => '')); $R = sk_report_of(sk_book($id));
+t('DB からの様式：表紙と資産等', array($R['cover']['rep'], sh($R, 'その17')['rows'][4][1], sh($R, 'その2', '総括表')['rows'][4][1]), array('試験 太郎', '有', -38500));
+[$k, $errs] = sk_import($B, 'exs', "年月日,項目,金額,費目,事業費の区分,本部・支部への交付金\n2026-06-01,機関紙誌の発行その他の事業費,1000,印刷費,機関紙誌の発行事業費,\n2026-06-02,寄附・交付金,2000,支部交付金,,はい\n"); $r = sk_exs($id); t('支出の取り込み：様式の区分', array($k, $r[2]['sub'], $r[2]['jsub'], $r[3]['kofu']), array(2, '印刷費', 'kikanshi', '1'));
+$m = sk_mcp_cmd('report', array('book_id' => $id)); $j = json_encode($m, JSON_UNESCAPED_UNICODE); has('窓口：様式の総括表', $j, '翌年への繰越額'); has('窓口：様式は住所を出さない', $j, '見本市1-1', false); has('窓口：様式は名前の入る内訳を出さない', $j, '見本 花子', false); t('窓口：様式の行の数', $m['detail_rows_by_form']['その7'] >= 1, true);
+sk_exec('DELETE FROM expenses WHERE book_id = ? AND date >= ?', array($id, '2026-06-01'));
 t('対価でないのにパーティーを選ぶ', sk_check_income(array('amount' => 1, 'kind' => 'kaihi', 'party_id' => 3, 'special' => ''), $B) !== '', true); t('寄附でないのに特例', sk_check_income(array('amount' => 1, 'kind' => 'kaihi', 'party_id' => 0, 'special' => 'izou'), $B) !== '', true);
 
 if (is_file(__DIR__ . '/../demo/demo_seed/seed.php')) {   // 配布の zip には demo/ が無い
 echo "■ デモの見本\n";
-require __DIR__ . '/../demo/demo_seed/seed.php'; sk_exec('DELETE FROM incomes'); sk_exec('DELETE FROM expenses'); sk_exec('DELETE FROM parties'); sk_exec('DELETE FROM books'); sk_demo_seed_run(sk_db());
+require __DIR__ . '/../demo/demo_seed/seed.php'; sk_exec('DELETE FROM incomes'); sk_exec('DELETE FROM expenses'); sk_exec('DELETE FROM parties'); sk_exec('DELETE FROM assets'); sk_exec('DELETE FROM books'); sk_demo_seed_run(sk_db());
 $bs = sk_books(); t('見本の帳簿は2つ', count($bs), 2); $all = array(); foreach ($bs as $x) $all[$x['org_name']] = array_values(array_unique(array_column(sk_findings($x), 'code')));
 foreach (array('C01', 'C02', 'D01', 'K01', 'K02', 'K03', 'K05', 'K08', 'P02', 'P04', 'S01', 'E01', 'E02', 'E03', 'E04', 'X01', 'X02') as $x) hasc('見本に出る ' . $x, $all['見本太郎後援会'], $x);
 hasc('見本：政党の支部は会社の寄附で出ない', $all['見本党 見本県第1区総支部'], 'K05', false); hasc('見本：支部の側にも食い違いが出る', $all['見本党 見本県第1区総支部'], 'X02');
+$bt = null; foreach ($bs as $x) if ($x['org_name'] === '見本太郎後援会') $bt = $x; $R = sk_report_of($bt); t('見本の様式：総括表', array_column(sh($R, 'その2', '総括表')['rows'], 1), array(4593312, 1250000, 3343312, 2739150, 1854162)); t('見本の様式：出す前に埋めること', count($R['warn']), 3);
+t('見本の様式：寄附の内訳の合計は総括と同じ', foot(sh($R, 'その7', '個人から'), '合計') + foot(sh($R, 'その7', '法人その他'), '合計') + foot(sh($R, 'その7', '政治団体から'), '合計'), sh($R, 'その2', '(2) 寄附')['rows'][4][1]);
+$e15 = 0; foreach ($R['sheets'] as $x) if ($x['no'] === 'その15') $e15 += foot($x, '合計'); t('見本の様式：政治活動費の内訳の合計は総括と同じ', $e15, $R['totals']['seiji']); t('見本の様式：事務所費の内訳', array(count(sh($R, 'その14', '事務所費')['rows']), foot(sh($R, 'その14', '事務所費'), '合計')), array(12, 660000));
 foreach (array('incomes' => array('name', 'address'), 'expenses' => array('payee', 'payee_address')) as $tb => $cols) foreach (sk_all('SELECT * FROM ' . $tb) as $r) foreach ($cols as $cc) if ($r[$cc] !== '') t('見本の名前・住所は「見本」入り ' . $r[$cc], str_contains($r[$cc], '見本'), true);
 }
 

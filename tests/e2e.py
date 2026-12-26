@@ -40,7 +40,7 @@ def demo(p):
         t("noindex を出さない（デモ）", pg.locator('meta[name=robots]').get_attribute("content").startswith("index"))
         pg.goto(U); body = clean(pg, "一覧"); has("見本の帳簿", body, "見本太郎後援会"); has("デモの断り", body, "これはデモです"); wide(pg, name + "home"); pg.screenshot(path=str(SHOTS / f"{name}home.png"), full_page=True)
         t("デモの画面も noindex を出さない", pg.locator('meta[name=robots]').count(), 0)
-        for page, word in (("book", "翌年への繰越し"), ("check", "点検の結果"), ("ins", "収入"), ("exs", "支出"), ("parties", "励ます会"), ("import", "取り込み")):
+        for page, word in (("book", "翌年への繰越し"), ("check", "点検の結果"), ("ins", "収入"), ("exs", "支出"), ("parties", "励ます会"), ("assets", "資産等"), ("report", "宣 誓 書"), ("cover", "表紙の事項"), ("import", "取り込み")):
             pg.goto(f"{U}?p={page}&b=1"); body = clean(pg, page); has(page + " の中身", body, word); wide(pg, name + page); pg.screenshot(path=str(SHOTS / f"{name}{page}.png"), full_page=True)
         pg.goto(f"{U}?p=rules"); clean(pg, "rules"); wide(pg, name + "rules"); pg.screenshot(path=str(SHOTS / f"{name}rules.png"), full_page=True)
         pg.goto(f"{U}?p=in_edit&b=1&id=7"); clean(pg, "in_edit"); wide(pg, name + "in_edit"); pg.screenshot(path=str(SHOTS / f"{name}in_edit.png"), full_page=True)
@@ -73,6 +73,18 @@ def demo(p):
     pg.goto(f"{U}?p=book_edit&id={bid}"); pg.once("dialog", lambda x: x.accept()); pg.click("button[name=del]"); pg.wait_for_url(U); has("帳簿を消した", pg.inner_text("body"), "消しました"); has("一覧から消えた", pg.inner_text("table"), "試験の会", False)
     pg.goto(f"{U}?p=ex_edit&b={bid}"); has("消した帳簿は開けない", pg.inner_text("body"), "帳簿が見つかりません")
     pg.goto(f"{U}?p=in_edit&b=2&id=1"); has("ほかの帳簿の行は開けない", pg.inner_text("body"), "行が見つかりません")
+    # 収支報告書の様式：埋めると知らせが消える・資産等が「有」になる・CSV・印刷
+    pg.goto(f"{U}?p=report&b=1"); body = pg.inner_text("body")
+    for w in ("第14号様式（第8条関係）　（その1）", "（その20）", "見本 次郎", "事務所の家賃", "項目別区分：政治資金パーティー開催事業費（見本太郎君を励ます会開催事業費）", "☑ 有", "出す前に埋めること", "この出力に入らないもの", "下書きです"): has("様式に出る " + w, body, w)
+    has("員数が無い知らせ", body, "員数"); t("様式の枚数", pg.locator("section.sheet").count() >= 20, True)
+    pg.goto(f"{U}?p=cover&b=1"); pg.fill("#f_kaihi_count", "96"); pg.fill("#f_c_kanri_from", "2026-13-01"); pg.click("button[name=save]"); has("表紙：無い日付を断る", pg.inner_text("body"), "暦に無い")
+    pg.fill("#f_c_kanri_from", ""); pg.click("button[name=save]"); pg.wait_for_url("**p=report**"); body = pg.inner_text("body"); has("表紙を保存した", body, "保存しました"); has("員数の知らせが消える", body, "員数）が入っていません", False)
+    pg.goto(f"{U}?p=asset_edit&b=1"); pg.select_option("#f_kind", "tochi"); pg.fill("#f_summary", "見本県見本市本町3-3"); pg.fill("#f_amount", "5,000,000"); pg.fill("#f_date", "2020-04-01"); pg.fill("#f_note", "100m2"); pg.click("button[name=save]"); pg.wait_for_url("**p=assets**"); has("資産等を足した", pg.inner_text("body"), "5,000,000円")
+    pg.goto(f"{U}?p=report&b=1"); has("様式に資産等", pg.inner_text("body"), "項目別区分：土地"); has("取得の日は和暦", pg.inner_text("body"), "令和2年4月1日")
+    with pg.expect_download() as d: pg.evaluate(f"location.href='{U}?p=csv&b=1&t=report'")
+    csv = pathlib.Path(d.value.path()).read_text(encoding="utf-8-sig"); has("様式の CSV", csv, "その7"); has("様式の CSV に合計", csv, "翌年への繰越額,1853162")
+    pdf = SHOTS / "report.pdf"; pg.emulate_media(media="print"); pg.pdf(path=str(pdf), format="A4", margin={"top": "14mm", "bottom": "14mm", "left": "12mm", "right": "12mm"}); pg.emulate_media(media="screen"); t("印刷の PDF ができる", pdf.stat().st_size > 20000, True)
+    pg.goto(f"{U}?p=asset_edit&b=2&id=1"); has("ほかの帳簿の資産等は開けない", pg.inner_text("body"), "行が見つかりません")
     # 送信の印（CSRF）が無い POST は断る
     r = pg.request.post(f"{U}?p=book_edit", form={"org_name": "x", "org_kind": "other", "year": "2026", "carry_in": "0"}); t("印の無い POST は 400", r.status, 400)
     # ほかの訪問者には見えない
@@ -102,6 +114,7 @@ def normal(p):
     s, j = post(A + "?api=mcp", {"cmd": "books"}, "testtoken-a"); t("窓口：帳簿の一覧", (s, j["result"]["books"][0]["org_name"]), (200, "試験の会"))
     s, j = post(A + "?api=mcp", {"cmd": "findings", "args": {"book_id": 1}}, "testtoken-a"); txt = json.dumps(j, ensure_ascii=False); has("窓口：点検", txt, "K01"); has("窓口：名前は出る", txt, "見本 花子"); has("窓口：住所は出ない", txt, "ひみつ町", False)
     s, j = post(A + "?api=mcp", {"cmd": "summary", "args": {"book_id": 1}}, "testtoken-a"); t("窓口：集計", j["result"]["income_year"], 60000)
+    s, j = post(A + "?api=mcp", {"cmd": "report", "args": {"book_id": 1}}, "testtoken-a"); txt = json.dumps(j, ensure_ascii=False); has("窓口：様式の総括表", txt, "翌年への繰越額"); has("窓口：様式は名前を出さない", txt, "見本 花子", False); has("窓口：様式は住所を出さない", txt, "ひみつ町", False)
     t("窓口：知らない cmd は 400", post(A + "?api=mcp", {"cmd": "drop"}, "testtoken-a")[0], 400)
     req = urllib.request.Request(A + "?api=mcp", headers={"X-Kseijishikin-Token": "testtoken-a"})
     try: urllib.request.urlopen(req); code = 200

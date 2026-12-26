@@ -8,9 +8,10 @@
  *
  *   ?p=            帳簿の一覧          ?p=book&b=   帳簿（集計と点検のまとめ）   ?p=check&b=  点検の結果
  *   ?p=ins&b=      収入                ?p=exs&b=    支出                         ?p=parties&b= パーティー
+ *   ?p=report&b=   収支報告書の様式   ?p=cover&b=  表紙の事項                   ?p=assets&b= 資産等
  *   ?p=import&b=   CSV の取り込み      ?p=csv&b=&t= CSV の書き出し               ?p=rules     決まりと出どころ
  *
- * 置くもの: kseijishikin.php / kseijishikin_seido.php / kseijishikin-mascot.png / kseijishikin_config.php
+ * 置くもの: kseijishikin.php / kseijishikin_seido.php / kseijishikin_houkoku.php / kseijishikin-mascot.png / kseijishikin_config.php
  * データ : kseijishikin_data/（SQLite。初回に .htaccess で外から読めないようにする）
  * 必要  : PHP 8.1 以上・PDO SQLite・mbstring
  *
@@ -19,6 +20,7 @@
 declare(strict_types=1);
 date_default_timezone_set('Asia/Tokyo');
 require __DIR__ . '/kseijishikin_seido.php';
+require __DIR__ . '/kseijishikin_houkoku.php';
 define('SK_HOME', PHP_SAPI === 'cli' && !getenv('SK_WEB_TEST') ? __DIR__ : dirname((string)($_SERVER['SCRIPT_FILENAME'] ?? __FILE__)));
 if (is_file(SK_HOME . '/kseijishikin_config.php')) require SK_HOME . '/kseijishikin_config.php';
 function sk_def(string $k, $v): void { if (!defined($k)) define($k, $v); }
@@ -80,17 +82,37 @@ function sk_spec(string $t, int $book = 0): array
             array('k' => 'date', 'l' => '年月日', 't' => 'date', 'req' => 1, 'w' => 3), array('k' => 'kind', 'l' => '項目', 't' => 'select', 'o' => $ik, 'req' => 1, 'w' => 3), array('k' => 'amount', 'l' => '金額', 't' => 'yen', 'req' => 1, 'w' => 3),
             array('k' => 'name', 'l' => '名前（寄附をした者・支払をした者・借入先など）', 'w' => 2, 'ph' => '例：見本 花子／株式会社見本商事'), array('k' => 'address', 'l' => '住所（団体は主たる事務所の所在地）', 'w' => 2),
             array('k' => 'job', 'l' => '職業（団体は代表者の氏名）', 'w' => 3), array('k' => 'method', 'l' => '受け方', 't' => 'select', 'o' => $no + sk_methods(), 'w' => 3), array('k' => 'special', 'l' => '特例', 't' => 'select', 'o' => array('' => '（なし）') + sk_specials(), 'w' => 3),
-            array('k' => 'party_id', 'l' => 'パーティー（対価のとき）', 't' => 'select', 'o' => $ps, 'w' => 2), array('k' => 'summary', 'l' => '摘要（事業の種類・もとになった事実）', 'w' => 2),
+            array('k' => 'party_id', 'l' => 'パーティー（対価のとき）', 't' => 'select', 'o' => $ps, 'w' => 2), array('k' => 'ptype', 'l' => '支払をした者の区分（対価のとき）', 't' => 'select', 'o' => $no + sk_ptypes(), 'w' => 2, 'help' => '収支報告書では、個人・法人その他の団体・政治団体に分けて書きます'),
+            array('k' => 'summary', 'l' => '摘要（事業の種類・もとになった事実・匿名の寄附を受けた場所）', 'w' => 1),
             array('k' => 'memo', 'l' => 'メモ', 'w' => 1),
         ),
         'expense' => array(
             array('k' => 'date', 'l' => '年月日', 't' => 'date', 'req' => 1, 'w' => 3), array('k' => 'kind', 'l' => '項目', 't' => 'select', 'o' => $ek, 'req' => 1, 'w' => 3), array('k' => 'amount', 'l' => '金額', 't' => 'yen', 'req' => 1, 'w' => 3),
             array('k' => 'payee', 'l' => '支出を受けた者', 'w' => 2, 'ph' => '例：株式会社見本印刷'), array('k' => 'payee_address', 'l' => '住所', 'w' => 2),
             array('k' => 'purpose', 'l' => '目的', 'w' => 2, 'ph' => '例：会報の印刷'), array('k' => 'receipt', 'l' => '領収書等', 't' => 'select', 'o' => $no + sk_receipts(), 'w' => 2),
+            array('g' => '収支報告書の区分', 'k' => 'sub', 'l' => '費目（政治活動費の小分類）', 'w' => 3, 'ph' => '例：大会費／印刷費／支部交付金', 'help' => '様式の「項目別区分」に「組織活動費（大会費）」のように出ます'),
+            array('k' => 'jsub', 'l' => '事業費の区分（項目が事業費のとき）', 't' => 'select', 'o' => array('' => '（選ぶ）') + sk_jsubs(), 'w' => 3), array('k' => 'kofu', 'l' => '本部・支部への交付金', 't' => 'select', 'o' => array('' => '（ちがう）', '1' => '本部・支部への交付金'), 'w' => 3),
             array('k' => 'memo', 'l' => 'メモ（徴し難かった事情など）', 'w' => 1),
         ),
         'party' => array(
             array('k' => 'name', 'l' => 'パーティーの名称', 'req' => 1, 'ph' => '例：見本太郎君を励ます会', 'w' => 2), array('k' => 'held_on', 'l' => '開催日', 't' => 'date', 'w' => 3, 'help' => '開催日で、公開の基準（20万円超／5万円超）と口座への振込みの決まりが変わります'), array('k' => 'place', 'l' => '開催場所', 'w' => 3),
+            array('k' => 'payers', 'l' => '対価の支払をした者の数', 't' => 'yeno', 'w' => 3, 'help' => '対価の収入が1,000万円以上のパーティー（特定パーティー）で、収支報告書に書きます'), array('k' => 'joint', 'l' => '共同で開催した政治団体の名称', 'w' => 2),
+        ),
+        'cover' => array(
+            array('k' => 'kana', 'l' => '団体の名前のふりがな', 'w' => 2), array('k' => 'office', 'l' => '主たる事務所の所在地', 'w' => 2),
+            array('k' => 'rep', 'l' => '代表者の氏名', 'w' => 3), array('k' => 'kaikei', 'l' => '会計責任者の氏名', 'w' => 3), array('k' => 'kaihi_count', 'l' => '党費・会費を納めた人の数（員数）', 't' => 'yeno', 'w' => 3),
+            array('k' => 'tanto', 'l' => '事務担当者の氏名と電話（1行に1人。3人まで）', 't' => 'textarea', 'w' => 1),
+            array('g' => '政治団体の区分', 'k' => 'c_kubun', 'l' => '政治団体の区分', 't' => 'select', 'o' => $no + sk_cover_kubun(), 'w' => 2), array('k' => 'c_area', 'l' => '活動区域の区分', 't' => 'select', 'o' => $no + sk_cover_area(), 'w' => 2),
+            array('g' => '資金管理団体（12月31日現在）', 'k' => 'c_kanri', 'l' => '資金管理団体の指定の有無', 't' => 'select', 'o' => $no + array('ari' => '有', 'nashi' => '無'), 'w' => 3), array('k' => 'c_kanri_shoku', 'l' => '公職の種類', 'w' => 3, 'ph' => '例：衆議院議員見本県第1区選挙区（現職）'), array('k' => 'c_kanri_name', 'l' => '資金管理団体の届出をした者の氏名', 'w' => 3),
+            array('k' => 'c_kanri_from', 'l' => '指定の期間（年の一部だけのとき）から', 't' => 'date', 'w' => 3), array('k' => 'c_kanri_to', 'l' => 'まで', 't' => 'date', 'w' => 3),
+            array('g' => '国会議員関係政治団体（12月31日現在）', 'k' => 'c_kokkai', 'l' => '国会議員関係政治団体の区分', 't' => 'select', 'o' => array('' => '（当たらない・未確認）') + sk_cover_kokkai(), 'w' => 1),
+            array('k' => 'c_kokkai_name', 'l' => '公職の候補者の氏名等', 'w' => 3), array('k' => 'c_kokkai_shoku', 'l' => '公職の種類等', 'w' => 3, 'ph' => '例：衆議院議員（現職）'),
+            array('k' => 'c_kokkai_from', 'l' => '特例の適用期間（年の一部だけのとき）から', 't' => 'date', 'w' => 3), array('k' => 'c_kokkai_to', 'l' => 'まで', 't' => 'date', 'w' => 3),
+        ),
+        'asset' => array(
+            array('k' => 'kind', 'l' => '資産等の項目', 't' => 'select', 'o' => $pick + array_map(fn($d) => $d[0] . '　' . $d[1], sk_asset_kinds()), 'req' => 1, 'w' => 1),
+            array('k' => 'summary', 'l' => '摘要', 'w' => 2, 'req' => 1, 'help' => '土地・建物は所在、動産は品目、預金は「残高」、有価証券は種類、貸付金・借入金・敷金・出資は相手の名前'), array('k' => 'amount', 'l' => '金額（取得の価額・残高）', 't' => 'yen', 'req' => 1, 'w' => 3), array('k' => 'date', 'l' => '年月日（取得・設定・支払）', 't' => 'date', 'w' => 3),
+            array('k' => 'note', 'l' => '備考（面積・数量・銘柄・施設の名称など）', 'w' => 1),
         ),
     );
     return $S[$t];
@@ -133,10 +155,11 @@ function sk_db(): PDO
     $db = new PDO('sqlite:' . $path, null, null, array(PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC));
     $db->exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=' . (SK_DEMO ? 'DELETE' : 'WAL') . '; PRAGMA foreign_keys=ON;');
     $db->exec("CREATE TABLE IF NOT EXISTS parties (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, updated_at TEXT, book_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', held_on TEXT NOT NULL DEFAULT '', place TEXT NOT NULL DEFAULT '')");
-    sk_ensure_table($db, 'books', sk_spec('book'), '');
+    sk_ensure_table($db, 'books', sk_spec('book'), ''); sk_ensure_table($db, 'books', sk_spec('cover'), ''); sk_ensure_table($db, 'parties', sk_spec('party'), 'book_id INTEGER NOT NULL');
+    sk_ensure_table($db, 'assets', sk_spec('asset'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
     sk_ensure_table($db, 'incomes', sk_spec_cols('income'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
     sk_ensure_table($db, 'expenses', sk_spec_cols('expense'), 'book_id INTEGER NOT NULL REFERENCES books(id)');
-    $db->exec('CREATE INDEX IF NOT EXISTS i_b ON incomes(book_id, date); CREATE INDEX IF NOT EXISTS e_b ON expenses(book_id, date); CREATE INDEX IF NOT EXISTS p_b ON parties(book_id)');
+    $db->exec('CREATE INDEX IF NOT EXISTS i_b ON incomes(book_id, date); CREATE INDEX IF NOT EXISTS e_b ON expenses(book_id, date); CREATE INDEX IF NOT EXISTS p_b ON parties(book_id); CREATE INDEX IF NOT EXISTS a_b ON assets(book_id)');
     if ($new && SK_DEMO) sk_demo_seed($db);
     if (SK_DEMO) @touch(sk_dir());
     return $db;
@@ -144,8 +167,8 @@ function sk_db(): PDO
 /** 表を作るための列の決まり（パーティーの一覧を引かない形）。 */
 function sk_spec_cols(string $t): array
 {
-    $cols = array('income' => array('date' => '', 'kind' => '', 'amount' => 'yen', 'name' => '', 'address' => '', 'job' => '', 'method' => '', 'special' => '', 'party_id' => '', 'summary' => '', 'memo' => ''),
-        'expense' => array('date' => '', 'kind' => '', 'amount' => 'yen', 'payee' => '', 'payee_address' => '', 'purpose' => '', 'receipt' => '', 'memo' => ''));
+    $cols = array('income' => array('date' => '', 'kind' => '', 'amount' => 'yen', 'name' => '', 'address' => '', 'job' => '', 'method' => '', 'special' => '', 'party_id' => '', 'ptype' => '', 'summary' => '', 'memo' => ''),
+        'expense' => array('date' => '', 'kind' => '', 'amount' => 'yen', 'payee' => '', 'payee_address' => '', 'purpose' => '', 'receipt' => '', 'sub' => '', 'jsub' => '', 'kofu' => '', 'memo' => ''));
     $o = array(); foreach ($cols[$t] as $k => $ty) $o[] = array('k' => $k, 't' => $ty === '' ? 'text' : $ty); return $o;
 }
 function sk_one(string $sql, array $a = array()): ?array { $s = sk_db()->prepare($sql); $s->execute($a); return $s->fetch() ?: null; }
@@ -167,6 +190,7 @@ function sk_books(): array { return sk_all('SELECT * FROM books ORDER BY year DE
 function sk_ins(int $b): array { return sk_all('SELECT * FROM incomes WHERE book_id = ? ORDER BY date, id', array($b)); }
 function sk_exs(int $b): array { return sk_all('SELECT * FROM expenses WHERE book_id = ? ORDER BY date, id', array($b)); }
 function sk_parties(int $b): array { return $b ? sk_all('SELECT * FROM parties WHERE book_id = ? ORDER BY held_on, id', array($b)) : array(); }
+function sk_assets(int $b): array { return sk_all('SELECT * FROM assets WHERE book_id = ? ORDER BY kind, date, id', array($b)); }
 function sk_row(string $table, int $id, int $b): ?array { return $id ? sk_one('SELECT * FROM ' . $table . ' WHERE id = ? AND book_id = ?', array($id, $b)) : null; }
 /** その帳簿の点検の結果（同じ年のほかの団体の帳簿も読んで、団体どうしを突き合わせる）。 */
 function sk_findings(array $book): array
@@ -241,9 +265,10 @@ function sk_head(string $title): void
        . '.demo{background:#fff8e6;border:1px solid #e3b440;color:#6b4d00;border-radius:10px;padding:8px 12px;font-size:13px;margin:10px 0}.err{background:#fdeaea;border:1px solid #eab6b6;color:#8a2f2f;border-radius:10px;padding:8px 12px;font-size:14px;margin:10px 0}.ok-msg{background:#e7f5ea;border:1px solid #addcb7;color:#1c5e2c;border-radius:10px;padding:8px 12px;font-size:14px;margin:10px 0}'
        . '.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bar select{width:auto;max-width:100%}li{overflow-wrap:anywhere}'
        . '.find{border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;background:#fff}.find h3{margin:0 0 2px;font-size:15px}.find ul{margin:6px 0 0;padding-left:20px}.find li{margin:4px 0}.find .src{font-size:12.5px;color:var(--mut)}'
+       . '.sheet{background:#fff;border:1px solid var(--line,#c9d3dc);border-radius:6px;padding:22px 24px;margin:14px 0;color:#000}.sheet h2{font-size:16px;margin:4px 0 8px}.sheet h2.big{text-align:center;font-size:22px;margin:18px 0}.sheet .sno{font-size:12px;margin:0}.sheet .sgrp{text-align:right;font-weight:700;margin:0 0 6px}.sheet table{width:100%;border-collapse:collapse}.sheet th,.sheet td{border:1px solid #333;padding:5px 7px;font-size:13px;vertical-align:top;background:#fff;color:#000}.sheet th{background:#eef2f6;text-align:left;font-weight:700}.sheet th{white-space:normal}.sheet th.n,.sheet td.n{text-align:right;white-space:nowrap}.sheet td.d{white-space:nowrap}.sheet.join{margin-bottom:0;border-bottom:0;border-radius:6px 6px 0 0}.sheet.join+.sheet{margin-top:0;border-top:0;border-radius:0 0 6px 6px}.sheet.join+.sheet .sno{display:none}.sheet tr.sum td{font-weight:700;background:#f6f8fa}.sheet table.kv th{width:30%}.sheet .bx{display:inline-block;margin:0 14px 2px 0}.warnlist li{margin:3px 0}'
        . '.printhead{display:none}[hidden]{display:none!important}footer{text-align:center;font-size:12px;color:var(--mut);padding:14px 0 calc(26px + env(safe-area-inset-bottom))}footer a{color:var(--mut)}'
        . '@media(max-width:760px){.grid2{grid-template-columns:minmax(0,1fr)}.grid4{grid-template-columns:repeat(2,minmax(0,1fr))}.w2,.w3{grid-column:span 6}nav.tabs{margin-left:0;width:100%}.scroll-x>table{min-width:680px}}'
-       . '@media print{header.top,.noprint,footer,.demo{display:none!important}.printhead{display:block}body{background:#fff;font-size:10.5pt}.card,.find{border:0;padding:0;margin:0 0 10px}.find{break-inside:avoid}.wrap{max-width:none;padding:0}th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.scroll-x{overflow:visible}a{color:#000;text-decoration:none}}'
+       . '@media print{header.top,.noprint,footer,.demo{display:none!important}.sheet{border:0;border-radius:0;padding:0;margin:0;break-after:page}.sheet:last-of-type,.sheet.join{break-after:auto}.sheet.join{margin-bottom:14pt}.sheet .scroll-x{overflow:visible}.sheet table{min-width:0!important;width:calc(100% - 1px)}.sheet th,.sheet td{font-size:9.5pt}.printhead{display:block}body{background:#fff;font-size:10.5pt}.card,.find{border:0;padding:0;margin:0 0 10px}.find{break-inside:avoid}.wrap{max-width:none;padding:0}th{background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}.scroll-x{overflow:visible}a{color:#000;text-decoration:none}}'
        . '</style></head><body>';
 }
 function sk_top(string $on = '', ?array $book = null): void
@@ -251,7 +276,7 @@ function sk_top(string $on = '', ?array $book = null): void
     echo '<header class="top"><div class="wrap"><a class="brand" href="' . h(sk_u()) . '"><img src="kseijishikin-mascot.png" width="32" height="36" alt="Kurage"><span>' . SK_NAME . '<small>' . h(SK_OFFICE_NAME) . '</small></span></a>';
     if ($on !== 'login') {
         echo '<nav class="tabs"><a class="' . ($on === '' ? 'on' : '') . '" href="' . h(sk_u()) . '">帳簿の一覧</a>';
-        if ($book) foreach (array('book' => '集計', 'check' => '点検', 'ins' => '収入', 'exs' => '支出', 'parties' => 'パーティー', 'import' => '取り込み') as $p => $t) echo '<a class="' . ($p === $on ? 'on' : '') . '" href="' . h(sk_u($p, array('b' => $book['id']))) . '">' . h($t) . '</a>';
+        if ($book) foreach (array('book' => '集計', 'check' => '点検', 'ins' => '収入', 'exs' => '支出', 'parties' => 'パーティー', 'assets' => '資産等', 'report' => '収支報告書', 'import' => '取り込み') as $p => $t) echo '<a class="' . ($p === $on ? 'on' : '') . '" href="' . h(sk_u($p, array('b' => $book['id']))) . '">' . h($t) . '</a>';
         echo '</nav>';
     }
     echo '</div></header><div class="wrap">';
@@ -333,7 +358,7 @@ if (PHP_SAPI !== 'cli' || getenv('SK_WEB_TEST')) {
     if (sk_post() && !$_POST && (int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) { sk_404('送ったファイルが大きすぎて、受け取れませんでした。行を分けて、もう一度送ってください（何も保存されていません）', 413); exit; }
     if (sk_post() && !sk_csrf_ok()) { sk_404('画面が古くなっています。前の画面を開き直して、もう一度送ってください', 400); exit; }
     $free = array('' => 'home', 'book_edit' => 'book_edit', 'rules' => 'rules');   // 帳簿を選ばずに開ける画面
-    $need = array('book' => 'book', 'check' => 'check', 'ins' => 'ins', 'in_edit' => 'in_edit', 'exs' => 'exs', 'ex_edit' => 'ex_edit', 'parties' => 'parties', 'party_edit' => 'party_edit', 'import' => 'import', 'csv' => 'csv');
+    $need = array('book' => 'book', 'check' => 'check', 'ins' => 'ins', 'in_edit' => 'in_edit', 'exs' => 'exs', 'ex_edit' => 'ex_edit', 'parties' => 'parties', 'party_edit' => 'party_edit', 'import' => 'import', 'csv' => 'csv', 'report' => 'report', 'cover' => 'cover', 'assets' => 'assets', 'asset_edit' => 'asset_edit');
     if (isset($free[$p])) ('sk_page_' . $free[$p])($id);
     elseif (isset($need[$p])) { $book = sk_book($b); if (!$book) sk_404('帳簿が見つかりません'); else ('sk_page_' . $need[$p])($book, $id); }
     else sk_404();
@@ -367,7 +392,7 @@ function sk_page_book_edit(int $id): void
     $bk = sk_book($id); $spec = sk_spec('book'); $v = $bk ?: array('year' => date('Y', strtotime('-3 months')), 'carry_in' => '0'); $err = '';
     if ($id && !$bk) { sk_404('帳簿が見つかりません'); return; }
     if (sk_post() && isset($_POST['del']) && $bk) {
-        sk_db()->beginTransaction(); foreach (array('incomes', 'expenses', 'parties') as $t) sk_exec('DELETE FROM ' . $t . ' WHERE book_id = ?', array($id)); sk_exec('DELETE FROM books WHERE id = ?', array($id)); sk_db()->commit();
+        sk_db()->beginTransaction(); foreach (array('incomes', 'expenses', 'parties', 'assets') as $t) sk_exec('DELETE FROM ' . $t . ' WHERE book_id = ?', array($id)); sk_exec('DELETE FROM books WHERE id = ?', array($id)); sk_db()->commit();
         sk_flash('「' . $bk['org_name'] . '」' . $bk['year'] . '年分の帳簿を消しました。'); sk_go(sk_u()); return;
     }
     if (sk_post()) {
@@ -384,7 +409,7 @@ function sk_page_book(array $bk): void
 {
     $b = (int)$bk['id']; $ins = sk_ins($b); $exs = sk_exs($b); $t = sk_totals($bk, $ins, $exs); $c = sk_count_lv(sk_findings($bk)); $L = sk_limits((string)$bk['org_kind']);
     sk_head($bk['org_name'] . ' ' . $bk['year'] . '年分｜' . SK_NAME); sk_top('book', $bk);
-    echo '<div class="card">' . sk_h1($bk['org_name'] . '　' . $bk['year'] . '年分', sk_a('帳簿を直す', 'book_edit', array('id' => $b)) . sk_a('点検の結果を見る', 'check', array('b' => $b), 'btn sm')) . sk_msgs(sk_flash(), '')
+    echo '<div class="card">' . sk_h1($bk['org_name'] . '　' . $bk['year'] . '年分', sk_a('帳簿を直す', 'book_edit', array('id' => $b)) . sk_a('収支報告書の様式で見る', 'report', array('b' => $b)) . sk_a('点検の結果を見る', 'check', array('b' => $b), 'btn sm')) . sk_msgs(sk_flash(), '')
        . '<div class="grid4"><a class="stat" href="' . h(sk_u('check', array('b' => $b))) . '"><b class="' . ($c['fix'] ? 'ng' : '') . '">' . $c['fix'] . '件</b><span>直す（記載もれ・計算の食い違い）</span></a><a class="stat" href="' . h(sk_u('check', array('b' => $b))) . '"><b class="' . ($c['chk'] ? 'wn' : '') . '">' . $c['chk'] . '件</b><span>確かめる（上限・受け方・二重の計上など）</span></a>'
        . '<a class="stat" href="' . h(sk_u('ins', array('b' => $b))) . '"><b>' . count($ins) . '行</b><span>収入</span></a><a class="stat" href="' . h(sk_u('exs', array('b' => $b))) . '"><b>' . count($exs) . '行</b><span>支出</span></a></div>'
        . '<p class="mut" style="margin-top:10px">この団体の決まり：明細を書く支出は、' . ($L['detail_all_but_jinken'] ? '人件費以外' : '経常経費（人件費・光熱水費・備品・消耗品費・事務所費）以外') . 'で1件' . number_format($L['detail_min']) . '円' . ($L['detail_over'] ? 'を超えるもの' : '以上のもの') . '。領収書等を徴するのは、' . ($L['receipt_all'] ? 'すべての支出' : '1件5万円以上の支出') . '。</p></div>';
@@ -492,6 +517,71 @@ function sk_page_rules(): void
 }
 
 /* ================= CSV ================= */
+/* ================= 収支報告書の様式 ================= */
+function sk_page_cover(array $bk): void
+{
+    $b = (int)$bk['id']; $spec = sk_spec('cover'); $v = $bk; $err = '';
+    if (sk_post()) { [$v, $err] = sk_read($spec, $_POST); if ($err === '') { sk_update('books', $b, $v); sk_flash('表紙の事項を保存しました。'); sk_go(sk_u('report', array('b' => $b))); return; } }
+    sk_head('表紙の事項｜' . $bk['org_name'] . '｜' . SK_NAME); sk_top('report', $bk);
+    echo '<div class="card"><h1>表紙の事項（様式 その1）</h1>' . sk_msgs('', $err) . '<p class="mut">収支報告書の1枚目に書くことです。団体の名前・年・団体の種類は「帳簿を直す」で直します。ここの「政治団体の区分」は様式の印（レ）のためのもので、点検の決まりは「団体の種類」で決まります。</p><form method="post">' . sk_csrf() . sk_fields($spec, $v)
+       . '<p style="margin-top:14px" class="bar"><button class="btn" name="save" value="1">保存する</button>' . sk_a('やめる', 'report', array('b' => $b), 'btn gray sm') . '</p></form></div>';
+    sk_foot();
+}
+function sk_page_assets(array $bk): void
+{
+    $b = (int)$bk['id']; $K = sk_asset_kinds(); $rows = array();
+    foreach (sk_assets($b) as $a) $rows[] = array(h(($K[$a['kind']][0] ?? '') . '　' . ($K[$a['kind']][1] ?? '')), h($a['summary']), h(sk_yen((int)$a['amount'])), h($a['date']), h($a['note']), sk_a('開く', 'asset_edit', array('b' => $b, 'id' => $a['id'])));
+    sk_head('資産等｜' . $bk['org_name'] . '｜' . SK_NAME); sk_top('assets', $bk);
+    echo '<div class="card">' . sk_h1('資産等（12月31日現在）', sk_a('資産等を足す', 'asset_edit', array('b' => $b), 'btn sm')) . sk_msgs(sk_flash(), '') . '<p class="mut">収支報告書の「資産等の状況」に書くものです。土地・建物・100万円を超える動産・定期預金・有価証券・100万円を超える貸付金や借入金などを、1件ずつ入れます。普通預金と当座預金は、ここには入れません。</p>'
+       . sk_table(array('項目', '摘要', '金額', '年月日', '備考', ''), $rows, 'まだ資産等が入っていません。入れていない項目は、収支報告書に「無」と出ます。', array(2)) . '</div>';
+    sk_foot();
+}
+function sk_page_asset_edit(array $bk, int $id): void { sk_row_form($bk, $id, 'assets', 'asset', '資産等', 'assets', null); }
+function sk_report_of(array $bk): array { $b = (int)$bk['id']; return sk_report($bk, sk_ins($b), sk_exs($b), sk_parties($b), sk_assets($b)); }
+/** 様式の1枚。$rows は、その頁に出す行。 */
+function sk_sheet_html(array $s, array $rows, int $page, int $pages, ?int $sub, bool $last, bool $join = false): string
+{
+    $col = $s['num'][0] ?? -1; $n = count($s['head']);
+    $cell = fn($c, int $i) => '<td' . (in_array($i, $s['num'], true) ? ' class="n"' : '') . '>' . (is_int($c) ? number_format($c) : h($c)) . '</td>';
+    $cell = fn($c, int $i) => is_string($c) && preg_match('/^(令和|平成)(元|\d+)年\d+月\d+日$/u', $c) ? '<td class="d">' . h($c) . '</td>' : $cell($c, $i);
+    $o = '<section class="sheet' . ($join ? ' join' : '') . '"><p class="sno">第14号様式（第8条関係）　（' . h($s['no']) . '）' . ($pages > 1 ? '　' . $page . '／' . $pages : '') . '</p><h2>' . h($s['title']) . '</h2>' . ($s['group'] !== '' ? '<p class="sgrp">' . h($s['group']) . '</p>' : '')
+       . '<div class="scroll-x"><table><tr>'; foreach ($s['head'] as $i => $x) $o .= '<th' . (in_array($i, $s['num'], true) ? ' class="n"' : '') . '>' . h($x) . '</th>'; $o .= '</tr>';
+    foreach ($rows as $r) { $o .= '<tr>'; foreach (array_values($r) as $i => $c) $o .= $cell($c, $i); $o .= '</tr>'; }
+    if (!$rows && $s['foot']) $o .= '<tr><td colspan="' . $n . '">該当なし</td></tr>';
+    $line = function (string $label, int $amt) use ($n, $col): string { $x = '<tr class="sum">'; for ($i = 0; $i < $n; $i++) $x .= $i === 0 ? '<td>' . h($label) . '</td>' : ($i === $col ? '<td class="n">' . number_format($amt) . '</td>' : '<td></td>'); return $x . '</tr>'; };
+    if ($sub !== null) $o .= $line('この頁の小計', $sub);
+    if ($last) foreach ($s['foot'] as $f) $o .= $line((string)$f[0], (int)$f[1]);
+    return $o . '</table></div>' . ($s['note'] !== '' ? '<p class="mut noprint">' . h($s['note']) . '</p>' : '') . '</section>';
+}
+function sk_page_report(array $bk): void
+{
+    $b = (int)$bk['id']; $R = sk_report_of($bk); $c = $R['cover']; $fix = sk_count_lv(sk_findings($bk))['fix']; $per = 20;
+    $box = fn(bool $on, string $l) => '<span class="bx">' . ($on ? '☑' : '□') . ' ' . h($l) . '</span>';
+    $span = fn(string $a, string $z) => $a !== '' || $z !== '' ? h(($a !== '' ? sk_wareki($a) : '　　') . 'から　' . ($z !== '' ? sk_wareki($z) : '　　') . 'まで') : '（通年のときは書きません）';
+    sk_head('収支報告書｜' . $bk['org_name'] . ' ' . $bk['year'] . '年分｜' . SK_NAME); sk_top('report', $bk);
+    echo '<div class="card noprint">' . sk_h1('収支報告書の様式（第14号様式）', sk_a('表紙の事項を直す', 'cover', array('b' => $b)) . sk_a('CSV', 'csv', array('b' => $b, 't' => 'report')) . '<button class="btn sm" type="button" onclick="window.print()">印刷する</button>') . sk_msgs(sk_flash(), '')
+       . '<p>帳簿の中身を、政治資金規正法施行規則の別記第14号様式（その1〜その20）の順に並べたものです。様式と記載要領は、2026年1月1日に施行された版で確かめました。<b>この画面は下書きです。</b>提出の方法（オンラインでの提出・総務省の収支報告書作成ソフトなど）と、この印刷をそのまま出せるかは、提出先（総務省か都道府県の選挙管理委員会）に確かめてください。</p>';
+    if ($fix) echo '<div class="err">点検の「直す」が ' . $fix . ' 件残っています。先に ' . '<a href="' . h(sk_u('check', array('b' => $b))) . '">点検の結果</a>を見て直してください。</div>';
+    if ($R['warn']) { echo '<h2>出す前に埋めること</h2><ul class="warnlist">'; foreach ($R['warn'] as $x) echo '<li>' . h($x) . '</li>'; echo '</ul>'; }
+    echo '<h2>この出力に入らないもの</h2><ul>'; foreach ($R['skipped'] as $x) echo '<li>' . h($x) . '</li>'; echo '</ul><p class="mut">金額は、帳簿の1行を1件として見ています。数回に分けて払った1件は、帳簿で1行にまとめてください。</p></div>';
+    // その1
+    $tanto = array_slice(array_values(array_filter(array_map('trim', explode("\n", $c['tanto'])), 'strlen')), 0, 3);
+    echo '<section class="sheet"><p class="sno">第14号様式（第8条関係）　（その1）</p><h2 class="big">収 支 報 告 書</h2><p class="sgrp">' . h($R['year']) . '分</p><div class="scroll-x"><table class="kv">'
+       . '<tr><th>（ふりがな）<br>1 政治団体の名称</th><td>' . ($c['kana'] !== '' ? '<small>' . h($c['kana']) . '</small><br>' : '') . h($R['name']) . '</td></tr><tr><th>2 主たる事務所の所在地</th><td>' . h($c['office']) . '</td></tr><tr><th>3 代表者の氏名</th><td>' . h($c['rep']) . '</td></tr><tr><th>4 会計責任者の氏名</th><td>' . h($c['kaikei']) . '</td></tr>'
+       . '<tr><th>事務担当者の氏名（電話）</th><td>' . implode('<br>', array_map('h', $tanto)) . '</td></tr><tr><th>政治団体の区分</th><td>'; foreach (sk_cover_kubun() as $k => $l) echo $box($c['c_kubun'] === $k, $l); echo '</td></tr><tr><th>活動区域の区分</th><td>'; foreach (sk_cover_area() as $k => $l) echo $box($c['c_area'] === $k, $l);
+    echo '</td></tr><tr><th>資金管理団体の指定の有無</th><td>' . $box($c['c_kanri'] === 'ari', '有') . $box($c['c_kanri'] === 'nashi', '無') . '<br>公職の種類：' . h($c['c_kanri_shoku']) . '<br>資金管理団体の届出をした者の氏名：' . h($c['c_kanri_name']) . '</td></tr><tr><th>資金管理団体の指定の期間</th><td>' . $span($c['c_kanri_from'], $c['c_kanri_to']) . '</td></tr><tr><th>国会議員関係政治団体の区分</th><td>';
+    foreach (sk_cover_kokkai() as $k => $l) echo $box($c['c_kokkai'] === $k, $l); echo '<br>公職の候補者の氏名等：' . h($c['c_kokkai_name']) . '<br>公職の種類等：' . h($c['c_kokkai_shoku']) . '</td></tr><tr><th>国会議員関係政治団体に関する特例の適用期間</th><td>' . $span($c['c_kokkai_from'], $c['c_kokkai_to']) . '</td></tr></table></div></section>';
+    // その2〜その18
+    foreach ($R['sheets'] as $si => $s) {
+        $join = $s['no'] === 'その2' && ($R['sheets'][$si + 1]['no'] ?? '') === 'その2';
+        $paged = (bool)$s['foot']; $chunks = $paged && count($s['rows']) > $per ? array_chunk($s['rows'], $per) : array($s['rows']); $col = $s['num'][0] ?? 1;
+        foreach ($chunks as $i => $rows) echo sk_sheet_html($s, $rows, $i + 1, count($chunks), $paged && $rows ? (int)array_sum(array_map(fn($r) => is_int($r[$col]) ? $r[$col] : 0, $rows)) : null, $i === count($chunks) - 1, $join);
+    }
+    // その20
+    echo '<section class="sheet"><p class="sno">第14号様式（第8条関係）　（その20）</p><h2 class="big">宣 誓 書</h2><p>添付書類（別添のとおり）</p><ol><li>領収書等の写し</li><li>監査意見書（政党及び政治資金団体に限る。）</li><li>政治資金監査報告書（国会議員関係政治団体に限る。）</li><li>確認書（国会議員関係政治団体に限る。）</li></ol>'
+       . '<p style="margin-top:18px">この報告書は、政治資金規正法に従つて作成したものであつて、真実に相違ありません。</p><p style="margin-top:18px">令和　　年　　月　　日</p><p style="margin-top:14px">政治団体の名称　　' . h($R['name']) . '</p><p>会計責任者の氏名　' . h($c['kaikei']) . '</p></section>';
+    sk_foot();
+}
 function sk_csv_out(string $name) { header('Content-Type: text/csv; charset=utf-8'); header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode($name . '_' . date('Ymd') . '.csv')); $o = fopen('php://output', 'w'); fwrite($o, "\xEF\xBB\xBF"); return $o; }
 /** 表計算で式として動く頭の文字（前に空白や改行があっても、全角でも）には ' を付ける。数だけの値はそのまま。 */
 function sk_csv_cell($x): string { $x = (string)$x; return preg_match('/^[\s\x{3000}\x00-\x1F]*[=+\-@＝＋－＠|%]/u', $x) && !preg_match('/^-?\d+(\.\d+)?$/D', $x) || preg_match('/^[\t\r\n]/', $x) ? "'" . $x : $x; }
@@ -499,15 +589,15 @@ function sk_put($o, array $row): void { fputcsv($o, array_map('sk_csv_cell', $ro
 /** 取り込み・書き出しの列。[列 => 見出し] */
 function sk_csv_cols(string $t): array
 {
-    return $t === 'ins' ? array('date' => '年月日', 'kind' => '項目', 'amount' => '金額', 'name' => '名前', 'address' => '住所', 'job' => '職業', 'party_id' => 'パーティー', 'method' => '受け方', 'special' => '特例', 'summary' => '摘要', 'memo' => 'メモ')
-        : array('date' => '年月日', 'kind' => '項目', 'amount' => '金額', 'payee' => '支出を受けた者', 'payee_address' => '住所', 'purpose' => '目的', 'receipt' => '領収書等', 'memo' => 'メモ');
+    return $t === 'ins' ? array('date' => '年月日', 'kind' => '項目', 'amount' => '金額', 'name' => '名前', 'address' => '住所', 'job' => '職業', 'party_id' => 'パーティー', 'ptype' => '支払者の区分', 'method' => '受け方', 'special' => '特例', 'summary' => '摘要', 'memo' => 'メモ')
+        : array('date' => '年月日', 'kind' => '項目', 'amount' => '金額', 'payee' => '支出を受けた者', 'payee_address' => '住所', 'purpose' => '目的', 'receipt' => '領収書等', 'sub' => '費目', 'jsub' => '事業費の区分', 'kofu' => '本部・支部への交付金', 'memo' => 'メモ');
 }
 /** 選ぶ欄の、見出し => 値（CSV は見出しの文字で書く）。 */
 function sk_csv_maps(string $t, int $b): array
 {
     $flip = fn(array $a) => array_flip(array_map(fn($x) => is_array($x) ? $x[0] : $x, $a));
-    if ($t === 'ins') { $p = array(); foreach (sk_parties($b) as $x) $p[$x['name']] = (int)$x['id']; return array('kind' => $flip(sk_in_kinds()), 'method' => $flip(sk_methods()), 'special' => $flip(sk_specials()), 'party_id' => $p); }
-    return array('kind' => $flip(sk_ex_kinds()), 'receipt' => $flip(sk_receipts()));
+    if ($t === 'ins') { $p = array(); foreach (sk_parties($b) as $x) $p[$x['name']] = (int)$x['id']; return array('kind' => $flip(sk_in_kinds()), 'method' => $flip(sk_methods()), 'special' => $flip(sk_specials()), 'party_id' => $p, 'ptype' => $flip(sk_ptypes())); }
+    return array('kind' => $flip(sk_ex_kinds()), 'receipt' => $flip(sk_receipts()), 'jsub' => $flip(sk_jsubs()), 'kofu' => array('はい' => '1'));
 }
 function sk_page_csv(array $bk): void
 {
@@ -515,6 +605,12 @@ function sk_page_csv(array $bk): void
     if ($t === 'findings') {
         $o = sk_csv_out('点検_' . $bk['org_name'] . '_' . $bk['year']); $R = sk_rule_list(); sk_put($o, array('区分', '記号', '見ること', '相手', '中身', '出どころ', '行の数'));
         foreach (sk_findings($bk) as $f) sk_put($o, array(sk_lv_names()[$f['lv']], $f['code'], $R[$f['code']][0], $f['who'], $f['text'], $R[$f['code']][2], count($f['ids']))); return;
+    }
+    if ($t === 'report') {
+        $R = sk_report_of($bk); $o = sk_csv_out('収支報告書_' . $bk['org_name'] . '_' . $bk['year']); sk_put($o, array('様式', '題', '区分', '1', '2', '3', '4', '5', '6'));
+        foreach ($R['sheets'] as $s) { $pre = array($s['no'], $s['title'], $s['group']); sk_put($o, array_merge($pre, $s['head'])); foreach ($s['rows'] as $r) sk_put($o, array_merge($pre, array_values($r)));
+            $col = $s['num'][0] ?? 1; foreach ($s['foot'] as $f) { $line = array_fill(0, count($s['head']), ''); $line[0] = $f[0]; $line[$col] = $f[1]; sk_put($o, array_merge($pre, $line)); } }
+        return;
     }
     if ($t !== 'ins' && $t !== 'exs') { sk_404(); return; }
     $cols = sk_csv_cols($t); $maps = array_map('array_flip', sk_csv_maps($t, $b)); $o = sk_csv_out(($t === 'ins' ? '収入_' : '支出_') . $bk['org_name'] . '_' . $bk['year']); sk_put($o, array_values($cols));
@@ -595,7 +691,7 @@ function sk_api_mcp(): void
 function sk_mcp_cmd(string $cmd, array $a): array
 {
     $note = sk_disclaimer(); $bk = null;
-    if (in_array($cmd, array('summary', 'findings'), true)) { $bk = sk_book(is_scalar($a['book_id'] ?? 0) ? (int)$a['book_id'] : 0); if (!$bk) return array('_error' => 'book_id の帳簿が見つかりません（books で一覧を読めます）', '_code' => 404); }
+    if (in_array($cmd, array('summary', 'findings', 'report'), true)) { $bk = sk_book(is_scalar($a['book_id'] ?? 0) ? (int)$a['book_id'] : 0); if (!$bk) return array('_error' => 'book_id の帳簿が見つかりません（books で一覧を読めます）', '_code' => 404); }
     $head = fn(array $b) => array('book_id' => (int)$b['id'], 'org_name' => $b['org_name'], 'year' => (int)$b['year'], 'org_kind' => sk_org_kinds()[$b['org_kind']][0] ?? '');
     if ($cmd === 'books') { $o = array(); foreach (sk_books() as $b) $o[] = $head($b) + array('findings' => sk_count_lv(sk_findings($b))); return array('books' => $o, 'note' => $note); }
     if ($cmd === 'summary') {
@@ -606,8 +702,13 @@ function sk_mcp_cmd(string $cmd, array $a): array
         $R = sk_rule_list(); $o = array(); foreach (sk_findings($bk) as $f) $o[] = array('level' => sk_lv_names()[$f['lv']], 'code' => $f['code'], 'title' => $R[$f['code']][0], 'who' => $f['who'], 'text' => $f['text'], 'source' => $R[$f['code']][2], 'rows' => count($f['ids']));
         return $head($bk) + array('findings' => $o, 'not_checked' => sk_not_checked(), 'note' => $note);
     }
+    if ($cmd === 'report') {
+        $R = sk_report_of($bk); $o = array(); foreach ($R['sheets'] as $s) if (in_array($s['no'], array('その2', 'その13', 'その17'), true)) $o[] = array('form' => $s['no'], 'title' => $s['title'], 'head' => $s['head'], 'rows' => $s['rows']);
+        $n = array(); foreach ($R['sheets'] as $s) $n[$s['no']] = ($n[$s['no']] ?? 0) + count($s['rows']);
+        return $head($bk) + array('year' => $R['year'], 'totals_sheets' => $o, 'detail_rows_by_form' => $n, 'to_fill' => $R['warn'], 'fix_findings' => sk_count_lv(sk_findings($bk))['fix'], 'not_in_output' => $R['skipped'], 'note' => '様式（施行規則 別記第14号様式）の順に並べた下書きです。名前・住所・職業の入る内訳は、ここからは出しません。' . $note);
+    }
     if ($cmd === 'rules') { $o = array(); foreach (sk_sources() as $s) $o[] = array('title' => $s[0], 'text' => $s[1], 'source' => $s[2]); return array('rules' => $o, 'not_checked' => sk_not_checked(), 'note' => $note); }
-    return array('_error' => '知らない cmd です（books / summary / findings / rules）', '_code' => 400);
+    return array('_error' => '知らない cmd です（books / summary / findings / report / rules）', '_code' => 400);
 }
 
 /* ================= デモの見本 ================= */

@@ -47,5 +47,17 @@ function sk_demo_seed_run(PDO $db): void
     $E2('2026-07-01', 'kifu', 300000, '見本太郎後援会', '見本県見本市本町3-3', '寄附', 'ari');
     $E2('2026-05-12', 'soshiki', 120000, '見本会館', '見本県見本市北7-7', '支部大会の会場費', 'ari');
     $E2('2026-08-22', 'jigyo', 250000, '株式会社見本印刷', '見本県見本市工場町9-1', '支部の会報の印刷', 'ari');
+    // 収支報告書の様式のための事項（表紙・費目・資産等）。員数と、1行の事業費の区分は、わざと入れていない。
+    $up = fn(string $sql, array $v) => $db->prepare($sql)->execute($v);
+    $up("UPDATE books SET kana = ?, office = ?, rep = ?, kaikei = ?, tanto = ?, c_kubun = 'other', c_area = 'pref', c_kanri = 'ari', c_kanri_shoku = ?, c_kanri_name = ?, c_kokkai = 'k1', c_kokkai_name = ?, c_kokkai_shoku = ? WHERE id = ?",
+        array('みほんたろうこうえんかい', '見本県見本市本町3-3', '見本 太郎', '見本 会計', '見本 事務', '衆議院議員見本県第1区選挙区（現職）', '見本 太郎', '見本 太郎', '衆議院議員（現職）', $a));
+    $up("UPDATE books SET kana = ?, office = ?, rep = ?, kaikei = ?, c_kubun = 'shibu', c_area = 'pref', c_kanri = 'nashi' WHERE id = ?", array('みほんとう みほんけんだい1くそうしぶ', '見本県見本市本町8-9', '見本 太郎', '見本 経理', $b));
+    $up("UPDATE expenses SET jsub = 'party', sub = ? WHERE book_id = ? AND payee = ?", array('見本太郎君を励ます会開催事業費', $a, '見本ホテル'));
+    foreach (array('soshiki' => '行事費', 'kifu' => '寄附金', 'chosa' => '資料費') as $k => $sub) $up("UPDATE expenses SET sub = ? WHERE book_id = ? AND kind = ?", array($sub, $a, $k));
+    $up("UPDATE incomes SET ptype = 'hojin' WHERE book_id = ? AND kind = 'party' AND name LIKE ?", array($a, '%株式会社'));
+    $up("UPDATE incomes SET ptype = 'kojin' WHERE book_id = ? AND kind = 'party' AND ptype = ''", array($a));
+    $ins('assets', array('book_id' => $a, 'kind' => 'yokin', 'summary' => '残高', 'amount' => 1000000, 'date' => '', 'note' => '見本銀行 定期預金'));
+    $up("UPDATE expenses SET jsub = 'kikanshi', sub = ? WHERE book_id = ? AND kind = 'jigyo'", array('印刷費', $b));
+    foreach (array('soshiki' => '大会費', 'kifu' => '寄附金') as $k => $sub) $up("UPDATE expenses SET sub = ? WHERE book_id = ? AND kind = ?", array($sub, $b, $k));
     $db->commit();
 }

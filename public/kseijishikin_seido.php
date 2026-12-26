@@ -44,7 +44,7 @@ function sk_ex_kinds(): array
 function sk_methods(): array { return array('furikomi' => '口座への振込み', 'genkin' => '現金', 'other' => 'そのほか'); }
 function sk_specials(): array
 {
-    return array('self' => '特定寄附（資金管理団体の届出をした候補者本人から）', 'izou' => '遺贈による寄附', 'gaito' => '街頭・演説会などでの千円以下の寄附（政党・政治資金団体）');
+    return array('self' => '特定寄附（資金管理団体の届出をした候補者本人から）', 'izou' => '遺贈による寄附', 'gaito' => '街頭・演説会などでの千円以下の寄附（政党・政治資金団体）', 'jojo' => '上場・外資50％超の会社からの寄附', 'kokkai' => '国会議員関係政治団体からの寄附');
 }
 function sk_receipts(): array
 {

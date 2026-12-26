@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 out=outputs/kurage-seijishikin.zip; tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT; d="$tmp/kurage-seijishikin"
 mkdir -p "$d/public" "$d/docs" "$d/tests" "$d/scripts" "$d/data"
-cp public/kseijishikin.php public/kseijishikin_seido.php public/kseijishikin_mcp.php public/kseijishikin_config.php.example public/kseijishikin-mascot.png public/.htaccess "$d/public/"
+cp public/kseijishikin.php public/kseijishikin_seido.php public/kseijishikin_houkoku.php public/kseijishikin_mcp.php public/kseijishikin_config.php.example public/kseijishikin-mascot.png public/.htaccess "$d/public/"
 cp README.md LICENSE "$d/"; cp data/NOTICE.md "$d/data/"; cp docs/01_setup.md docs/02_ai_mcp.md docs/03_sources.md "$d/docs/"
 cp tests/logic_cli.php tests/verify_egov.py tests/serve_local.sh tests/e2e.py "$d/tests/"
 cp scripts/egov_fetch.py scripts/egov_text.py scripts/egov_find.py scripts/egov_show.py "$d/scripts/"

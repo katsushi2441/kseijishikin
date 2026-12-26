@@ -57,9 +57,10 @@ $TOOLS = [
     ['name' => 'sk_books', 'description' => '帳簿（団体と年）の一覧と、点検で「直す」「確かめる」に出ている件数。', 'inputSchema' => $S([])],
     ['name' => 'sk_summary', 'description' => '帳簿の集計：項目ごとの収入・支出、前年からの繰越額、翌年への繰越し。', 'inputSchema' => $S(['book_id' => $int('帳簿の id（sk_books で分かる）')], ['book_id'])],
     ['name' => 'sk_findings', 'description' => '帳簿の点検の結果（記載もれ・計算の食い違い・上限・領収書等・二重の計上・団体どうしの食い違い）と、この台帳で確かめられないこと。法令に違反しているかどうかの判定ではない。', 'inputSchema' => $S(['book_id' => $int('帳簿の id（sk_books で分かる）')], ['book_id'])],
+    ['name' => 'sk_report', 'description' => '収支報告書の様式（施行規則 別記第14号様式）の順に並べた下書きの、総括表（収入・寄附・支出・資産等の有無）と、出す前に埋めること。名前・住所の入る内訳は出さない。', 'inputSchema' => $S(['book_id' => $int('帳簿の id（sk_books で分かる）')], ['book_id'])],
     ['name' => 'sk_rules', 'description' => '点検に使っている決まりと、条文の出どころ。', 'inputSchema' => $S([])],
 ];
-$MAP = ['sk_books' => 'books', 'sk_summary' => 'summary', 'sk_findings' => 'findings', 'sk_rules' => 'rules'];
+$MAP = ['sk_books' => 'books', 'sk_summary' => 'summary', 'sk_findings' => 'findings', 'sk_report' => 'report', 'sk_rules' => 'rules'];
 
 function reply($id, array $result): void { fwrite(STDOUT, json_encode(['jsonrpc' => '2.0', 'id' => $id, 'result' => $result], JSON_UNESCAPED_UNICODE) . "\n"); fflush(STDOUT); }
 function reply_err($id, int $code, string $msg): void { fwrite(STDOUT, json_encode(['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => $code, 'message' => $msg]], JSON_UNESCAPED_UNICODE) . "\n"); fflush(STDOUT); }
