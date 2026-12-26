@@ -605,7 +605,8 @@ function sk_rc_unlink(array $r): void { if ((string)$r['file'] !== '') @unlink(s
 /** 画像のファイルを1枚しまう。戻り値は [id, エラー]。中身を見て、画像でなければ受け取らない。 */
 function sk_rc_store(int $b, string $tmp, string $orig): array
 {
-    $size = (int)@filesize($tmp); if ($size <= 0) return array(0, '空のファイルです。'); if ($size > SK_RC_MAX_BYTES) return array(0, '大きすぎます（1枚 8MB まで）。');
+    if (SK_DEMO && (int)sk_db()->query('SELECT COUNT(*) FROM receipts')->fetchColumn() >= 12) return array(0, 'デモでは、領収書は12枚までです。');
+    $size = (int)@filesize($tmp); if ($size <= 0) return array(0, '空のファイルです。'); if ($size > SK_RC_MAX_BYTES) return array(0, '大きすぎます（1枚 8MB まで）。'); if (SK_DEMO && $size > 2 * 1024 * 1024) return array(0, 'デモでは、1枚 2MB までです。');
     $info = @getimagesize($tmp); $mime = is_array($info) ? (string)($info['mime'] ?? '') : '';
     if (!isset(SK_RC_TYPES[$mime])) return array(0, '画像（JPEG・PNG・WebP）ではありません。PDF は、画像にしてから入れてください。');
     $name = bin2hex(random_bytes(12)) . '.' . SK_RC_TYPES[$mime]; $sha = (string)hash_file('sha256', $tmp);
