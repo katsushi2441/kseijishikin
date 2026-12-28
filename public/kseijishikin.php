@@ -303,7 +303,6 @@ function sk_top(string $on = '', ?array $book = null): void
     if ($book && $on !== '') echo '<p class="mut noprint" style="margin:8px 0 0">' . h($book['org_name']) . '｜' . h($book['year']) . '年分｜' . h(sk_org_kinds()[$book['org_kind']][0] ?? '') . '</p>';
 }
 /** 画面と印刷の下に必ず出す断り。 */
-function sk_disclaimer(): string { return 'この点検は、入力された帳簿の中で分かる範囲を機械的に確かめるものです。法令に違反しているかどうかを判定するものではなく、登録政治資金監査人の監査や、選挙管理委員会・総務省の確認の代わりにはなりません。'; }
 function sk_foot(): void
 {
     echo '<p class="mut" style="margin-top:16px">' . h(sk_disclaimer()) . '</p></div><footer>' . SK_NAME;
